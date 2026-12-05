@@ -52,14 +52,15 @@ verify:
     paths:
       - target/horizon-mod/voice_chat.hmod
 
+# The registry_batch schedule runs every three days; other schedules run the daily SDK update.
 sdk_update:
   stage: update
   variables:
-    SDK_REQUEST: stable
+    SDK_REQUEST: nightly
   resource_group: voice-chat
   timeout: 45m
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main" && $SCHEDULE_KIND != "registry_batch"'
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
       when: manual
   script:
@@ -70,6 +71,21 @@ sdk_update:
     expire_in: 7 days
     paths:
       - target/horizon-mod/voice_chat.hmod
+
+registry_update:
+  stage: release
+  resource_group: voice-chat
+  timeout: 15m
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends gh python3 git
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main" && $SCHEDULE_KIND == "registry_batch"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
+      when: manual
+  script:
+    - scripts/ci/github_status.sh pending
+    - scripts/ci/registry_update.sh
 
 release:
   stage: release

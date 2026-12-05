@@ -107,25 +107,63 @@ def resolve_commit(reference):
     return sha
 
 
-def resolve(request):
-    if FULL_SHA.fullmatch(request):
-        return request
+def select_release(request):
     if request == "nightly":
-        release = github_json("releases/tags/nightly")
-    elif request == "stable":
+        return github_json("releases/tags/nightly")
+    if request == "stable":
         releases = []
         for page in range(1, 6):
             batch = github_json("releases", {"per_page": 100, "page": page})
             releases.extend(batch)
             if len(batch) < 100:
                 break
-        release = select_stable(releases)
-    else:
-        raise ResolutionError(f"Unsupported SDK request {request!r}: use stable, nightly, or a full commit SHA")
+        return select_stable(releases)
+    raise ResolutionError(f"Unsupported SDK request {request!r}: use stable, nightly, or a full commit SHA")
+
+
+def release_commit(release):
     reference = release.get("target_commitish", "")
     if not reference:
         raise ResolutionError(f"Horizon release {release.get('tag_name', '')!r} has no target commit")
     return resolve_commit(reference)
+
+
+def resolve(request):
+    if FULL_SHA.fullmatch(request):
+        return request
+    return release_commit(select_release(request))
+
+
+def resolve_metadata(request):
+    if FULL_SHA.fullmatch(request):
+        return {
+            "sha": request,
+            "channel": "commit",
+            "version": request[:7],
+            "release_name": f"Commit {request[:7]}",
+            "release_url": f"https://github.com/horizon-rust/horizon/commit/{request}",
+            "requested": request,
+        }
+
+    release = select_release(request)
+    sha = release_commit(release)
+    tag = release.get("tag_name", "")
+    is_stable = (
+        version_parts(tag) is not None
+        and not release.get("prerelease", False)
+        and nightly_date(release) is None
+    )
+    channel = "stable" if is_stable else "nightly"
+    version = tag if is_stable else nightly_date(release) or release.get("name") or tag
+    return {
+        "sha": sha,
+        "channel": channel,
+        "version": version,
+        "release_name": release.get("name") or tag,
+        "release_url": release.get("html_url")
+        or f"https://github.com/horizon-rust/horizon/releases/tag/{urllib.parse.quote(tag, safe='')}",
+        "requested": request,
+    }
 
 
 def ensure_upgrade(base, candidate):
@@ -145,14 +183,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("request")
     parser.add_argument("--base")
+    parser.add_argument("--metadata", action="store_true")
     args = parser.parse_args()
     try:
-        candidate = resolve(args.request)
+        candidate = resolve_metadata(args.request) if args.metadata else resolve(args.request)
+        sha = candidate["sha"] if args.metadata else candidate
         if args.base:
-            ensure_upgrade(args.base, candidate)
+            ensure_upgrade(args.base, sha)
     except (ResolutionError, urllib.error.URLError, TimeoutError) as error:
         raise SystemExit(f"error: {error}") from error
-    print(candidate)
+    print(json.dumps(candidate) if args.metadata else candidate)
 
 
 if __name__ == "__main__":

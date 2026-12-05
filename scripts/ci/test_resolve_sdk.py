@@ -91,6 +91,49 @@ class ResolutionTests(unittest.TestCase):
         github.assert_called_once_with("commits/v0.3.0")
 
 
+class ReleaseMetadataTests(unittest.TestCase):
+    def test_stable_fallback_is_labelled_as_nightly(self):
+        selected = release(
+            "nightly-2026-11-21",
+            NEWER_SHA,
+            name="Nightly 2026-11-21 · 8f83e5c",
+        )
+        with mock.patch.object(resolve_sdk, "select_release", return_value=selected):
+            metadata = resolve_sdk.resolve_metadata("stable")
+
+        self.assertEqual(metadata["sha"], NEWER_SHA)
+        self.assertEqual(metadata["channel"], "nightly")
+        self.assertEqual(metadata["version"], "2026-11-21")
+        self.assertEqual(metadata["release_name"], "Nightly 2026-11-21 · 8f83e5c")
+        self.assertEqual(
+            metadata["release_url"],
+            "https://github.com/horizon-rust/horizon/releases/tag/nightly-2026-11-21",
+        )
+        self.assertEqual(metadata["requested"], "stable")
+
+    def test_stable_release_uses_its_version_and_release_url(self):
+        selected = release("v0.3.0", SHA, name="Horizon 0.3.0", prerelease=False)
+        selected["html_url"] = "https://example.test/horizon-v0.3.0"
+        with mock.patch.object(resolve_sdk, "select_release", return_value=selected):
+            metadata = resolve_sdk.resolve_metadata("stable")
+
+        self.assertEqual(metadata["channel"], "stable")
+        self.assertEqual(metadata["version"], "v0.3.0")
+        self.assertEqual(metadata["release_name"], "Horizon 0.3.0")
+        self.assertEqual(metadata["release_url"], "https://example.test/horizon-v0.3.0")
+
+    def test_commit_metadata_needs_no_network(self):
+        with mock.patch.object(resolve_sdk, "github_json") as github:
+            metadata = resolve_sdk.resolve_metadata(SHA)
+        github.assert_not_called()
+        self.assertEqual(metadata["channel"], "commit")
+        self.assertEqual(metadata["version"], "0000000")
+        self.assertEqual(
+            metadata["release_url"],
+            f"https://github.com/horizon-rust/horizon/commit/{SHA}",
+        )
+
+
 class UpgradeTests(unittest.TestCase):
     def test_same_sha_is_accepted_without_network(self):
         with mock.patch.object(resolve_sdk, "github_json") as github:
