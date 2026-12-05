@@ -6,10 +6,12 @@ cd "$ROOT"
 
 project_pin=$(python3 -c 'import tomllib; print(tomllib.load(open("horizon-mod.toml", "rb"))["native"]["horizon"])')
 request=${SDK_REQUEST:-$project_pin}
-pin=$(python3 scripts/ci/resolve_sdk.py "$request")
+resolution=$(python3 scripts/ci/resolve_sdk.py "$request" --metadata)
+pin=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["sha"])' <<<"$resolution")
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
 mkdir -p "$ROOT/.horizon"
 printf '%s\n' "$pin" > "$ROOT/.horizon/sdk-pin-$request"
+printf '%s\n' "$resolution" > "$ROOT/.horizon/sdk-release-$request.json"
 
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 rustup target add wasm32-unknown-unknown

@@ -1,0 +1,42 @@
+name: Question or discussion
+description: Ask about using, installing, or developing Voice Chat
+title: "[Question]: "
+labels:
+  - question
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know or discuss?
+      description: Include the context and what you have already tried or found.
+    validations:
+      required: true
+  - type: dropdown
+    id: topic
+    attributes:
+      label: Topic
+      options:
+        - Using Voice Chat
+        - Installation or compatibility
+        - Server setup
+        - Development or building from source
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: If relevant, include Voice Chat, Horizon, game, and Simple Voice Chat versions.
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional details
+      description: Add screenshots or relevant logs. Do not include passwords, tokens, or other secrets.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues and project documentation.
+          required: true

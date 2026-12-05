@@ -1,0 +1,112 @@
+name: Bug report
+description: Report a reproducible problem with Voice Chat
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Provide enough detail to reproduce the problem. Do not include group passwords, access tokens, or other secrets.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the actual behaviour and where it occurs.
+      placeholder: The voice connection drops after joining a group...
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Join a server running Simple Voice Chat.
+        2. Open Voice Chat with V.
+        3. Create or join a group.
+        4. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Audio capture or playback
+        - Voice connection
+        - Groups
+        - HUD or player indicators
+        - Settings or interface
+        - Installation or compatibility
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: voice-chat-version
+    attributes:
+      label: Voice Chat version
+      description: Release version or full commit SHA used to build the mod.
+      placeholder: 1.0.6
+    validations:
+      required: true
+  - type: input
+    id: horizon-version
+    attributes:
+      label: Horizon build
+      description: Launcher/SDK release and full Horizon commit, if available.
+      placeholder: Nightly 2026-12-05, commit ...
+    validations:
+      required: true
+  - type: input
+    id: game-version
+    attributes:
+      label: Game version
+      placeholder: 26.3
+    validations:
+      required: true
+  - type: input
+    id: svc-version
+    attributes:
+      label: Simple Voice Chat server version
+      description: Fill this in for connection, audio, or group problems.
+      placeholder: 2.7.x
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or recording
+      description: Especially useful for layout, HUD, and settings problems. Drag files into this field.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Include errors from Horizon Launcher or the game. Remove personal data and secrets first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: The Voice Chat package matches my exact Horizon build.
+          required: true
+        - label: This report contains no passwords, tokens, or voice encryption secrets.
+          required: true
