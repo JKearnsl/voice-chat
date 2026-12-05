@@ -62,14 +62,37 @@ impl Menu {
                 out.fill([x + 1.0, ry, 2.0, VOLUME_ROW - 1.0], BTN_ON);
             }
             out.fill([x + 1.0, ry + VOLUME_ROW - 1.0, w - 2.0, 1.0], 0x20FF_FFFF);
-            out.sprite(
-                IC_PLAYER_VOLUME,
-                [0.0, 0.0, 16.0, 16.0],
-                [x + 7.0, ry + 3.0, 12.0, 12.0],
-            );
+            let indent = if source.indented { 10.0 } else { 0.0 };
+            if let Some(icon) = &source.icon {
+                for (pixel, colour) in icon.iter().enumerate() {
+                    if colour >> 24 == 0 {
+                        continue;
+                    }
+                    out.fill(
+                        [
+                            x + 7.0 + indent + (pixel / 16) as f32 * 0.75,
+                            ry + 3.0 + (pixel % 16) as f32 * 0.75,
+                            0.75,
+                            0.75,
+                        ],
+                        *colour,
+                    );
+                }
+            } else {
+                out.sprite(
+                    IC_PLAYER_VOLUME,
+                    [0.0, 0.0, 16.0, 16.0],
+                    [x + 7.0 + indent, ry + 3.0, 12.0, 12.0],
+                );
+            }
+            if inside(row, out.mouse)
+                && let Some(description) = &source.description
+            {
+                out.tip = Some(description.clone());
+            }
             out.text_sh(
-                &out.fit(&source.name, w - 75.0),
-                [x + 25.0, ry + 3.0],
+                &out.fit(&source.name, w - 75.0 - indent),
+                [x + 25.0 + indent, ry + 3.0],
                 if source.speaking { 0x55FF55 } else { 0xFFFFFF },
             );
             let value = format!("{}%", source.volume);
@@ -80,11 +103,12 @@ impl Menu {
                 [x + w - 7.0 - vw + (vw - tw) / 2.0, ry + 3.0],
                 0xE0E0E0,
             );
+            let key = source.key();
             out.volume_slider(
-                [x + 25.0, ry + 17.0, w - 32.0, 14.0],
-                source.uuid,
+                [x + 25.0 + indent, ry + 17.0, w - 32.0 - indent, 14.0],
+                key.clone(),
                 source.volume,
-                self.volume_drag == Some(source.uuid),
+                self.volume_drag.as_ref() == Some(&key),
             );
         }
     }

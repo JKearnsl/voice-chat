@@ -12,6 +12,7 @@ pub mod mix;
 pub mod net;
 pub mod opus;
 pub mod proto;
+pub(crate) mod recording;
 pub mod ui;
 
 pub use opus_rs;
@@ -26,6 +27,7 @@ pub use menu::{
     key_char, key_label, menu_char, menu_click, menu_drag, menu_draw, menu_is_open, menu_key,
     menu_open, menu_release, menu_scroll, menu_sync, menu_take_close, take_ui_click,
 };
+pub use net::{Activation, SpatialMode};
 pub use settings::{Protocol, Settings};
 #[cfg(test)]
 use voice::compat_key;
@@ -54,14 +56,23 @@ pub const DEFAULT_MUTE: &str = "key.keyboard.j";
 pub const DEFAULT_DISABLE: &str = "key.keyboard.k";
 pub const KEY_MENU: &str = "menu";
 pub const DEFAULT_MENU: &str = "key.keyboard.v";
+pub const KEY_SETTINGS: &str = "settings";
+pub const KEY_GROUPS: &str = "groups";
+pub const KEY_VOLUMES: &str = "volumes";
+pub const KEY_HUD: &str = "hud";
+pub const DEFAULT_UNBOUND: &str = "key.keyboard.unknown";
 
 /// The mod's keys: their name, translation key, and default.
-pub const HOTKEYS: [(&str, &str, &str); 5] = [
+pub const HOTKEYS: [(&str, &str, &str); 9] = [
     (KEY_MENU, "voice_chat.hk_menu", DEFAULT_MENU),
     (KEY_PTT, "voice_chat.hk_ptt", DEFAULT_PTT),
     (KEY_WHISPER, "voice_chat.hk_whisper", DEFAULT_WHISPER),
     (KEY_MUTE, "voice_chat.hk_mute", DEFAULT_MUTE),
     (KEY_DISABLE, "voice_chat.hk_disable", DEFAULT_DISABLE),
+    (KEY_SETTINGS, "voice_chat.hk_settings", DEFAULT_UNBOUND),
+    (KEY_GROUPS, "voice_chat.hk_groups", DEFAULT_UNBOUND),
+    (KEY_VOLUMES, "voice_chat.hk_volumes", DEFAULT_UNBOUND),
+    (KEY_HUD, "voice_chat.hk_hud", DEFAULT_UNBOUND),
 ];
 
 /// A player's eyes above their feet (`Player.getEyeHeight`, standing).
@@ -83,4 +94,8 @@ pub enum Key {
     Whisper,
     Mute,
     Disable,
+    Settings,
+    Groups,
+    Volumes,
+    ToggleHud,
 }

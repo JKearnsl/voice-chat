@@ -1,28 +1,6 @@
+use super::MicQueue;
 use crate::mix::Mixer;
-use crate::opus::SAMPLE_RATE;
-use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
-
-#[derive(Default)]
-pub struct MicQueue {
-    pub samples: Mutex<VecDeque<f32>>,
-    pub ready: Condvar,
-}
-
-impl MicQueue {
-    pub fn push(&self, samples: &[f32]) {
-        let mut q = self.samples.lock().unwrap();
-        q.extend(samples);
-        let excess = q.len().saturating_sub(SAMPLE_RATE as usize);
-        q.drain(..excess);
-        drop(q);
-        self.ready.notify_one();
-    }
-
-    pub fn clear(&self) {
-        self.samples.lock().unwrap().clear();
-    }
-}
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug)]
 pub struct Devices {

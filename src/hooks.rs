@@ -57,6 +57,16 @@ impl Hooks for VoiceChat {
         if host.consume_click(vc::ID, vc::KEY_DISABLE) {
             vc::key(vc::Key::Disable, true);
         }
+        for (name, action) in [
+            (vc::KEY_SETTINGS, vc::Key::Settings),
+            (vc::KEY_GROUPS, vc::Key::Groups),
+            (vc::KEY_VOLUMES, vc::Key::Volumes),
+            (vc::KEY_HUD, vc::Key::ToggleHud),
+        ] {
+            if host.consume_click(vc::ID, name) {
+                vc::key(action, true);
+            }
+        }
         if host.consume_click(vc::ID, vc::KEY_MENU) {
             let key = host
                 .mod_key(vc::ID, vc::KEY_MENU)

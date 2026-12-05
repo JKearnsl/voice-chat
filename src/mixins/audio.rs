@@ -19,6 +19,10 @@ pub fn ensure_installed() {
     INSTALL.call_once(|| install_backend(&BACKEND));
 }
 
+pub fn send_command(game: &mut crate::game::Game<'_>, command: &str) {
+    game.send_command(command);
+}
+
 struct CpalBackend;
 
 struct CpalAudio {

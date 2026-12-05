@@ -6,7 +6,14 @@ fn view() -> View {
         status: ("Connected".into(), 0x55FF55),
         settings: Settings::default(),
         level_db: -30.0,
+        speech: 0.0,
+        mic_test: false,
+        speaker_test: false,
         connected: true,
+        recording_allowed: false,
+        recording: None,
+        can_invite: false,
+        invite_players: Vec::new(),
         groups_enabled: true,
         groups: vec![
             GroupRow {
@@ -35,7 +42,11 @@ fn view() -> View {
         volume_sources: vec![
             VolumeRow {
                 uuid: 10,
+                category: None,
                 name: "Alex".into(),
+                description: None,
+                icon: None,
+                indented: false,
                 volume: 100,
                 speaking: true,
                 activity: 4,
@@ -43,7 +54,11 @@ fn view() -> View {
             },
             VolumeRow {
                 uuid: 11,
+                category: None,
                 name: "Audio player · 000000ff".into(),
+                description: None,
+                icon: None,
+                indented: false,
                 volume: 70,
                 speaking: false,
                 activity: 0,
@@ -110,7 +125,7 @@ fn main_menu_and_sub_screens() {
     // Settings screen: the sub panel, the device sections, the VU strip
     // and the hotkeys. The strip reports the pointer's handle position.
     m.act(Action::Open(Screen::Settings));
-    let sd = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
+    let sd = m.draw(&view(), [480.0, 320.0], [0.0, 0.0], &measure);
     assert!(
         sd.iter()
             .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == PANEL_SUB.0))
@@ -197,7 +212,11 @@ fn main_menu_and_sub_screens() {
     for i in 2..14 {
         many.volume_sources.push(VolumeRow {
             uuid: i,
+            category: None,
             name: format!("Source {i}"),
+            description: None,
+            icon: None,
+            indented: false,
             volume: 100,
             speaking: false,
             activity: 0,
@@ -255,7 +274,7 @@ fn volume_search_filters_immediately() {
 fn settings_cards_fit_regular_and_compact_screens() {
     crate::i18n::set_language("en_us");
     let measure = |t: &str| t.len() as f32 * 6.0;
-    for (screen_h, panel_h, gap) in [(270.0, 263.0, 3.0), (240.0, 235.0, 5.0)] {
+    for (screen_h, panel_h, gap) in [(320.0, 293.0, 3.0), (240.0, 240.0, 3.0)] {
         let mut m = Menu::default();
         m.open(Some('v'));
         m.screen = Screen::Settings;
@@ -431,6 +450,89 @@ fn vu_meter_layers_full_track_veil_and_vanilla_handle() {
 }
 
 #[test]
+fn speech_mode_shows_probability_without_a_draggable_threshold() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = Screen::Settings;
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut speech = view();
+    speech.settings.activation = crate::Activation::Speech;
+    speech.settings.auto_gain = true;
+    speech.speech = 0.75;
+    speech.mic_test = true;
+    speech.speaker_test = true;
+
+    let draws = m.draw(&speech, [480.0, 320.0], [0.0, 0.0], &measure);
+    let labels = texts(&draws);
+    assert!(labels.iter().any(|text| text == "Speech probability"));
+    assert!(labels.iter().any(|text| text == "75%"));
+    assert!(labels.iter().any(|text| text == "Automatic"));
+    assert_eq!(labels.iter().filter(|text| *text == "Stop").count(), 2);
+    assert!(m.hit_rect(&Action::ThresholdAt(0.0)).is_none());
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == SLIDER_HANDLE))
+    );
+}
+
+#[test]
+fn advanced_audio_settings_explain_latency_and_expose_all_controls() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.act(Action::Open(Screen::Advanced));
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let draws = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
+    let labels = texts(&draws);
+    for expected in [
+        "Advanced",
+        "Output buffer",
+        "60 ms",
+        "More buffering adds latency but smooths jitter.",
+        "Reorder packets",
+        "Spatial audio",
+    ] {
+        assert!(
+            labels.iter().any(|text| text == expected),
+            "{expected}: {labels:?}"
+        );
+    }
+    assert!(m.hit_rect(&Action::OutputBuffer(1)).is_some());
+    assert!(m.hit_rect(&Action::TogglePacketBuffering).is_some());
+    assert!(m.hit_rect(&Action::CycleSpatial).is_some());
+}
+
+#[test]
+fn recording_control_is_permission_gated_and_shows_duration() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut recording = view();
+    m.draw(&recording, [480.0, 270.0], [0.0, 0.0], &measure);
+    assert!(m.hit_rect(&Action::ToggleRecording).is_none());
+
+    recording.recording_allowed = true;
+    recording.recording = Some(std::time::Duration::from_secs(61));
+    m.draw(&recording, [480.0, 270.0], [0.0, 0.0], &measure);
+    let button = m.hit_rect(&Action::ToggleRecording).unwrap();
+    let draws = m.draw(
+        &recording,
+        [480.0, 270.0],
+        [button[0] + 2.0, button[1] + 2.0],
+        &measure,
+    );
+    assert!(texts(&draws).iter().any(|text| text == "Recording · 01:01"));
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == IC_RECORD))
+    );
+}
+
+#[test]
 fn device_dropdown_lists_and_picks() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
@@ -540,7 +642,11 @@ fn dump_menu_json() {
     v.volume_sources = vec![
         VolumeRow {
             uuid: 10,
+            category: None,
             name: "Alice".into(),
+            description: None,
+            icon: None,
+            indented: false,
             volume: 125,
             speaking: true,
             activity: 12,
@@ -548,7 +654,11 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 11,
+            category: None,
             name: "Bob".into(),
+            description: None,
+            icon: None,
+            indented: false,
             volume: 80,
             speaking: false,
             activity: 8,
@@ -556,7 +666,11 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 12,
+            category: None,
             name: "JKearnsl".into(),
+            description: None,
+            icon: None,
+            indented: false,
             volume: 100,
             speaking: false,
             activity: 6,
@@ -564,7 +678,11 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 13,
+            category: None,
             name: "Charlie".into(),
+            description: None,
+            icon: None,
+            indented: false,
             volume: 60,
             speaking: false,
             activity: 3,
@@ -572,7 +690,11 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 14,
+            category: None,
             name: "Audio player · 000000ff".into(),
+            description: None,
+            icon: None,
+            indented: false,
             volume: 70,
             speaking: false,
             activity: 1,

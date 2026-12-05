@@ -298,6 +298,67 @@ impl Group {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Category {
+    pub id: String,
+    pub name: String,
+    pub name_translation_key: Option<String>,
+    pub description: Option<String>,
+    pub description_translation_key: Option<String>,
+    pub icon: Option<Box<[u32; 256]>>,
+    pub parent: Option<String>,
+}
+
+impl Category {
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let mut r = Reader::new(data);
+        let category = Self {
+            id: r.utf(16)?,
+            name: r.utf(16)?,
+            name_translation_key: optional_utf(&mut r, 256)?,
+            description: optional_utf(&mut r, 256)?,
+            description_translation_key: optional_utf(&mut r, 256)?,
+            icon: if r.bool()? {
+                let mut icon = Box::new([0u32; 256]);
+                for x in 0..16 {
+                    for y in 0..16 {
+                        icon[x * 16 + y] = r.i32()? as u32;
+                    }
+                }
+                Some(icon)
+            } else {
+                None
+            },
+            parent: optional_utf(&mut r, 16)?,
+        };
+        if !valid_category_id(&category.id)
+            || category
+                .parent
+                .as_ref()
+                .is_some_and(|id| !valid_category_id(id))
+        {
+            return Err("invalid volume category id");
+        }
+        Ok(category)
+    }
+}
+
+fn optional_utf(reader: &mut Reader<'_>, max: usize) -> Result<Option<String>> {
+    reader.bool()?.then(|| reader.utf(max)).transpose()
+}
+
+pub(crate) fn valid_category_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 16 && id.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+}
+
+pub fn parse_category_removal(data: &[u8]) -> Result<String> {
+    let id = Reader::new(data).utf(16)?;
+    if !valid_category_id(&id) {
+        return Err("invalid volume category id");
+    }
+    Ok(id)
+}
+
 /// `JoinedGroupPacket`: the group, or none, and whether the password was wrong.
 pub fn parse_joined_group(data: &[u8]) -> Result<(Option<u128>, bool)> {
     let mut r = Reader::new(data);
@@ -642,6 +703,40 @@ mod tests {
             }
         );
         assert_eq!(s.category.as_deref(), Some("music"));
+    }
+
+    #[test]
+    fn reads_volume_categories_with_icons_and_parents() {
+        let mut w = Writer::new();
+        w.utf("music")
+            .utf("Music")
+            .bool(true)
+            .utf("voicechat.category.music")
+            .bool(true)
+            .utf("Music players")
+            .bool(false)
+            .bool(true);
+        for x in 0..16 {
+            for y in 0..16 {
+                w.i32((x * 16 + y) | 0x5500_0000);
+            }
+        }
+        w.bool(true).utf("ambient");
+        let category = Category::parse(&w.finish()).unwrap();
+        assert_eq!(category.id, "music");
+        assert_eq!(
+            category.name_translation_key.as_deref(),
+            Some("voicechat.category.music")
+        );
+        assert_eq!(category.description.as_deref(), Some("Music players"));
+        assert_eq!(category.description_translation_key, None);
+        assert_eq!(category.icon.as_ref().unwrap()[255], 0x5500_00FF);
+        assert_eq!(category.parent.as_deref(), Some("ambient"));
+        assert_eq!(
+            parse_category_removal(&Writer::new().utf("music").finish()).unwrap(),
+            "music"
+        );
+        assert!(Category::parse(&Writer::new().utf("Music").finish()).is_err());
     }
 
     #[test]

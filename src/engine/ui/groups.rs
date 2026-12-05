@@ -1,5 +1,5 @@
 use super::widgets::*;
-use super::{Action, Field, Menu, Out, View};
+use super::{Action, Field, Menu, Out, Screen, View, Widget};
 use crate::i18n::{fmt, strings};
 
 const ROW: f32 = 30.0;
@@ -52,6 +52,16 @@ impl Menu {
                 ours.members.join(", ")
             };
             out.text(&out.fit(&members, w - 94.0), [x + 29.0, y + 15.0], INK_SOFT);
+            if view.can_invite {
+                out.icon_square(
+                    x + w - 58.0,
+                    y + 3.0,
+                    IC_INVITE,
+                    Action::Open(Screen::Invite),
+                    true,
+                    strings().invite,
+                );
+            }
             out.icon_square(
                 x + w - 30.0,
                 y + 3.0,
@@ -167,6 +177,63 @@ impl Menu {
             Action::ShowCreate,
             None,
         );
+    }
+
+    pub(super) fn draw_invites(
+        &self,
+        out: &mut Out<'_>,
+        view: &View,
+        x: f32,
+        top: f32,
+        w: f32,
+        bottom: f32,
+    ) {
+        out.field(
+            [x, top, w, 16.0],
+            &self.invite_search,
+            strings().invite_search,
+            false,
+            self.focus == Some(Field::InviteSearch),
+            Action::Focus(Field::InviteSearch),
+        );
+        let query = self.invite_search.trim().to_lowercase();
+        let players: Vec<_> = view
+            .invite_players
+            .iter()
+            .filter(|(_, name)| query.is_empty() || name.to_lowercase().contains(&query))
+            .collect();
+        let y = top + 20.0;
+        let list_h = bottom - y;
+        out.fill([x, y, w, list_h], CARD_OUT);
+        out.fill([x + 1.0, y + 1.0, w - 2.0, list_h - 2.0], CARD_BG);
+        let row_h = 22.0;
+        let fits = ((list_h / row_h).floor().max(1.0)) as usize;
+        let scroll = self.scroll.min(players.len().saturating_sub(fits));
+        if players.is_empty() {
+            let message = if query.is_empty() {
+                strings().no_players_to_invite
+            } else {
+                strings().no_matching_players
+            };
+            let text = out.fit(message, w - 16.0);
+            out.text_sh(&text, [x + 8.0, y + list_h / 2.0], INK_SOFT);
+        }
+        for (index, (uuid, name)) in players.into_iter().skip(scroll).take(fits).enumerate() {
+            let row = [x + 1.0, y + 1.0 + index as f32 * row_h, w - 2.0, row_h];
+            if inside(row, out.mouse) {
+                out.fill(row, 0x303A_3A44);
+            }
+            out.sprite(
+                IC_INVITE,
+                [0.0, 0.0, 16.0, 16.0],
+                [x + 7.0, row[1] + 3.0, 16.0, 16.0],
+            );
+            out.text_sh(&out.fit(name, w - 36.0), [x + 29.0, row[1] + 5.0], INK);
+            out.widgets.push(Widget {
+                rect: row,
+                action: Action::Invite(*uuid),
+            });
+        }
     }
 
     fn draw_group_create(&self, out: &mut Out<'_>, x: f32, top: f32, w: f32, bottom: f32) {

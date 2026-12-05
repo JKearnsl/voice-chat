@@ -5,6 +5,7 @@
 mod worker;
 
 use crate::audio::MicQueue;
+use crate::engine::recording::Recording;
 use crate::mix::{Listener, Mixer};
 use crate::proto::Secret;
 use std::collections::HashMap;
@@ -22,27 +23,52 @@ pub enum Mode {
     Voice,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    #[default]
+    Threshold,
+    Speech,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpatialMode {
+    #[default]
+    Normal,
+    Reduced,
+    Disabled,
+}
+
 /// What the player chose, read by the threads.
 #[derive(Clone, Debug)]
 pub struct Controls {
     pub mode: Mode,
+    pub activation: Activation,
     pub ptt: bool,
     pub whisper: bool,
     pub muted: bool,
     pub disabled: bool,
+    pub noise_suppression: bool,
+    pub auto_gain: bool,
     pub threshold_db: f32,
     pub mic_gain: f32,
     pub volume: f32,
+    pub output_buffer: usize,
+    pub packet_buffering: bool,
+    pub spatial_mode: SpatialMode,
     pub player_volumes: HashMap<u128, f32>,
+    pub category_volumes: HashMap<String, f32>,
 }
 
 #[derive(Clone, Copy)]
 struct MicControls {
     mode: Mode,
+    activation: Activation,
     ptt: bool,
     whisper: bool,
     muted: bool,
     disabled: bool,
+    noise_suppression: bool,
+    auto_gain: bool,
     threshold_db: f32,
     mic_gain: f32,
 }
@@ -51,10 +77,13 @@ impl Controls {
     fn mic(&self) -> MicControls {
         MicControls {
             mode: self.mode,
+            activation: self.activation,
             ptt: self.ptt,
             whisper: self.whisper,
             muted: self.muted,
             disabled: self.disabled,
+            noise_suppression: self.noise_suppression,
+            auto_gain: self.auto_gain,
             threshold_db: self.threshold_db,
             mic_gain: self.mic_gain,
         }
@@ -65,14 +94,21 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             mode: Mode::PushToTalk,
+            activation: Activation::Threshold,
             ptt: false,
             whisper: false,
             muted: false,
             disabled: false,
+            noise_suppression: false,
+            auto_gain: false,
             threshold_db: -50.0,
             mic_gain: 1.0,
             volume: 1.0,
+            output_buffer: 3,
+            packet_buffering: false,
+            spatial_mode: SpatialMode::Normal,
             player_volumes: HashMap::new(),
+            category_volumes: HashMap::new(),
         }
     }
 }
@@ -88,6 +124,7 @@ pub enum Status {
 
 /// What the game thread and the voice threads share.
 pub const IDLE_LEVEL_DB: f32 = -80.0;
+pub const SPEECH_THRESHOLD: f32 = 0.6;
 const SOURCE_IDLE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy)]
@@ -103,14 +140,17 @@ pub struct Shared {
     /// Who was heard last and when, and whether whispering.
     pub talking: Mutex<HashMap<u128, (Instant, bool)>>,
     pub activity: Mutex<HashMap<u128, Activity>>,
+    pub category_parents: Mutex<HashMap<String, Option<String>>>,
     pub controls: Mutex<Controls>,
     pub status: Mutex<Status>,
     pub mic_error: Mutex<Option<String>>,
     /// The microphone's last peak, dB as f32 bits.
     pub mic_level: AtomicU32,
+    pub mic_speech: AtomicU32,
     pub sources: Mutex<HashMap<u128, Instant>>,
     pub transmitting: AtomicBool,
     pub connection: AtomicU64,
+    pub(crate) recording: Mutex<Option<Arc<Recording>>>,
 }
 
 impl Default for Shared {
@@ -120,13 +160,16 @@ impl Default for Shared {
             players: Mutex::default(),
             talking: Mutex::default(),
             activity: Mutex::default(),
+            category_parents: Mutex::default(),
             controls: Mutex::default(),
             status: Mutex::default(),
             mic_error: Mutex::default(),
             mic_level: AtomicU32::new(IDLE_LEVEL_DB.to_bits()),
+            mic_speech: AtomicU32::default(),
             sources: Mutex::default(),
             transmitting: AtomicBool::new(false),
             connection: AtomicU64::default(),
+            recording: Mutex::default(),
         }
     }
 }
@@ -134,6 +177,9 @@ impl Default for Shared {
 impl Shared {
     pub fn level(&self) -> f32 {
         f32::from_bits(self.mic_level.load(Ordering::Relaxed))
+    }
+    pub fn speech(&self) -> f32 {
+        f32::from_bits(self.mic_speech.load(Ordering::Relaxed))
     }
     fn set_status(&self, s: Status) {
         *self.status.lock().unwrap() = s;

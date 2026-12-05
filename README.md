@@ -13,10 +13,14 @@
 
 - Simple Voice Chat 2.6.x and 2.7.x protocol support.
 - Proximity audio with distance attenuation and stereo positioning.
-- Push-to-talk and voice activation with a live microphone meter.
-- Password-protected groups, group types, and a group member roster.
-- Per-player and per-source volume controls, including compatible modded audio sources.
+- Push-to-talk, dB or speech-based voice activation, optional RNNoise noise suppression, and automatic microphone gain.
+- Microphone loopback and speaker tests with the selected devices and processing settings.
+- Server-permitted WAV recording with separate microphone and remote-source tracks.
+- Password-protected groups, group types, a member roster, and player invitations.
+- Per-player and per-source volume controls, including compatible modded audio sources and Simple Voice Chat volume categories.
 - Speaking indicators, player heads, and group icons in the HUD.
+- Optional shortcuts for settings, groups, player volumes, and HUD visibility in Horizon's controls.
+- Adjustable output buffering, packet reordering, and normal, reduced, or disabled spatial audio.
 - Interface localization in English, Russian, Ukrainian, German, Spanish, French, Brazilian Portuguese, Simplified Chinese, Polish, and Italian.
 
 ## Interface
@@ -100,5 +104,6 @@ and AI-assisted development rules.
 Project code and original assets are available under the [MIT Licence](LICENSE).
 
 The vendored `opus-rs` code is covered by its BSD-3-Clause licence in `COPYING.OPUS`.
+Noise suppression uses the BSD-3-Clause licensed `nnnoiseless` Rust port of RNNoise.
 
 Simple Voice Chat is copyright Max Henkel and marked All Rights Reserved. This project is unofficial, is not affiliated with Max Henkel, and does not include Simple Voice Chat's original assets. The name is used only to describe protocol compatibility.

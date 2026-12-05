@@ -1,9 +1,13 @@
-use super::{Activity, IDLE_LEVEL_DB, Mode, Redirect, SOURCE_IDLE, Shared, Status};
+use super::{
+    Activation, Activity, Controls, IDLE_LEVEL_DB, Mode, Redirect, SOURCE_IDLE, Shared,
+    SpatialMode, Status,
+};
 use crate::audio::MicQueue;
-use crate::mix::{Frame, Mixer, spatial};
+use crate::audio::processing::{MicProcessor, voice_activated};
+use crate::mix::{Frame, Mixer, attenuation, spatial};
 use crate::opus::{Decoder, Encoder, FRAME};
 use crate::proto::{In, Link, Out, Secret, Sound, SoundKind};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -139,6 +143,95 @@ struct Channel {
     decoder: Decoder,
     last: i64,
     used: Instant,
+    pending: BTreeMap<i64, Sound>,
+    pending_since: Option<Instant>,
+}
+
+impl Channel {
+    fn accept(&mut self, sound: Sound, now: Instant) -> Vec<Sound> {
+        if self.last < 0 || sound.sequence == self.last + 1 {
+            return self.drain(sound);
+        }
+        if sound.sequence <= self.last {
+            return Vec::new();
+        }
+        self.pending.insert(sound.sequence, sound);
+        self.pending_since.get_or_insert(now);
+        let expired = self
+            .pending_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= Duration::from_millis(60));
+        if self.pending.len() <= 8 && !expired {
+            return Vec::new();
+        }
+        self.pending
+            .pop_first()
+            .map_or_else(Vec::new, |(_, sound)| self.drain(sound))
+    }
+
+    fn drain(&mut self, sound: Sound) -> Vec<Sound> {
+        let mut ready = vec![sound];
+        loop {
+            let next = ready.last().unwrap().sequence + 1;
+            let Some(sound) = self.pending.remove(&next) else {
+                break;
+            };
+            ready.push(sound);
+        }
+        if self.pending.is_empty() {
+            self.pending_since = None;
+        }
+        ready
+    }
+}
+
+fn source_volume(
+    controls: &Controls,
+    parents: &HashMap<String, Option<String>>,
+    sender: u128,
+    category: Option<&str>,
+) -> f32 {
+    if let Some(volume) = controls.player_volumes.get(&sender) {
+        return controls.volume * volume;
+    }
+    let id = category.unwrap_or("other");
+    let volume = controls.category_volumes.get(id).copied().unwrap_or(1.0);
+    let parent = parents.get(id).and_then(Option::as_ref).and_then(|parent| {
+        parents
+            .get(parent)
+            .is_some_and(Option::is_none)
+            .then_some(parent)
+    });
+    let effective = parent.map_or(volume, |parent| {
+        (volume
+            * controls
+                .category_volumes
+                .get(parent)
+                .copied()
+                .unwrap_or(1.0))
+        .min(2.0)
+    });
+    controls.volume * effective
+}
+
+fn spatial_gains(
+    mode: SpatialMode,
+    listener: &crate::mix::Listener,
+    at: [f64; 3],
+    distance: f32,
+) -> Option<[f32; 2]> {
+    match mode {
+        SpatialMode::Normal => spatial(listener, at, distance),
+        SpatialMode::Reduced => {
+            let d = [
+                at[0] - listener.eye[0],
+                at[1] - listener.eye[1],
+                at[2] - listener.eye[2],
+            ];
+            let actual = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
+            attenuation(actual, distance).map(|level| [level, level])
+        }
+        SpatialMode::Disabled => Some([1.0, 1.0]),
+    }
 }
 
 /// `AudioChannel.run` and `writeToSpeaker`: decode in order, conceal what
@@ -150,6 +243,18 @@ fn play(
     mixer: &Mutex<Mixer>,
     channels: &mut HashMap<u128, Channel>,
 ) {
+    let reorder = shared.controls.lock().unwrap().packet_buffering;
+    play_with_buffer(s, own, shared, mixer, channels, reorder);
+}
+
+fn play_with_buffer(
+    s: Sound,
+    own: u128,
+    shared: &Shared,
+    mixer: &Mutex<Mixer>,
+    channels: &mut HashMap<u128, Channel>,
+    reorder: bool,
+) {
     let now = Instant::now();
     shared.sources.lock().unwrap().insert(s.sender, now);
     let ch = match channels.entry(s.channel) {
@@ -159,6 +264,8 @@ fn play(
                 decoder,
                 last: -1,
                 used: now,
+                pending: BTreeMap::new(),
+                pending_since: None,
             }),
             Err(_) => return,
         },
@@ -167,11 +274,22 @@ fn play(
     if s.data.is_empty() {
         // The sender stopped talking.
         ch.last = -1;
+        ch.pending.clear();
+        ch.pending_since = None;
         ch.decoder.reset();
         mixer.lock().unwrap().end(s.channel);
         shared.talking.lock().unwrap().remove(&s.sender);
         return;
     }
+    if reorder && s.sequence >= 0 {
+        let pending = ch.accept(s, now);
+        for sound in pending {
+            play_with_buffer(sound, own, shared, mixer, channels, false);
+        }
+        return;
+    }
+    ch.pending.clear();
+    ch.pending_since = None;
     let mut frames = Vec::new();
     if s.sequence < 0 {
         // A plugin's raw 16 bit little-endian PCM.
@@ -211,22 +329,25 @@ fn play(
         ch.last = s.sequence;
     }
 
-    let (volume, listener) = {
+    let (volume, listener, mode) = {
         let c = shared.controls.lock().unwrap();
-        let v = c.volume * c.player_volumes.get(&s.sender).copied().unwrap_or(1.0);
-        (v, *shared.listener.lock().unwrap())
+        let parents = shared.category_parents.lock().unwrap();
+        let volume = source_volume(&c, &parents, s.sender, s.category.as_deref());
+        let mode = c.spatial_mode;
+        (volume, *shared.listener.lock().unwrap(), mode)
     };
     let gain = match s.kind {
         SoundKind::Group => Some([1.0, 1.0]),
         SoundKind::Entity { .. } if s.sender == own => Some([1.0, 1.0]),
         SoundKind::Entity { distance, .. } => {
             let at = shared.players.lock().unwrap().get(&s.sender).copied();
-            at.and_then(|at| spatial(&listener, at, distance))
+            at.and_then(|at| spatial_gains(mode, &listener, at, distance))
         }
-        SoundKind::Location { at, distance } => spatial(&listener, at, distance),
+        SoundKind::Location { at, distance } => spatial_gains(mode, &listener, at, distance),
     };
     let Some(gain) = gain else { return };
     let gain = gain.map(|g| g * volume);
+    let recording = shared.recording.lock().unwrap().clone();
     let mut m = mixer.lock().unwrap();
     for f in frames {
         m.push(
@@ -236,6 +357,9 @@ fn play(
                 gain,
             },
         );
+        if let Some(recording) = &recording {
+            recording.source(s.channel, f, gain);
+        }
     }
     drop(m);
     if gain.iter().any(|g| *g > 0.0) {
@@ -261,8 +385,8 @@ fn play(
     }
 }
 
-/// `MicThread`: each 20 ms frame of the microphone, sent while the push to
-/// talk key is held or the voice is loud enough, and a little after.
+/// `MicThread`: each 20 ms frame of the microphone, sent while push to talk
+/// is held or voice activation accepts it, and a little after.
 fn mic_loop(
     socket: &UdpSocket,
     link: &Link,
@@ -278,6 +402,7 @@ fn mic_loop(
             return;
         }
     };
+    let mut processor = MicProcessor::new();
     let mut sequence: i64 = 0;
     let mut sending = false;
     let mut hold = 0u32;
@@ -311,30 +436,32 @@ fn mic_loop(
                 shared
                     .mic_level
                     .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
+                shared.mic_speech.store(0, Ordering::Relaxed);
                 continue;
             }
             q.drain(..FRAME).collect()
         };
         let c = shared.controls.lock().unwrap().mic();
-        let mut pcm = [0i16; FRAME];
-        let mut peak = 0f32;
-        for (o, s) in pcm.iter_mut().zip(&frame) {
-            let v = (s * c.mic_gain).clamp(-1.0, 1.0);
-            peak = peak.max(v.abs());
-            *o = (v * 32767.0) as i16;
-        }
-        let db = if peak > 0.0 {
-            (20.0 * peak.log10()).max(-127.0)
-        } else {
-            -127.0
-        };
+        let processed = processor.process(
+            &frame,
+            c.mic_gain,
+            c.auto_gain,
+            c.noise_suppression,
+            c.activation == Activation::Speech,
+        );
+        let pcm = processed.pcm;
+        let db = processed.level_db;
         shared.mic_level.store(db.to_bits(), Ordering::Relaxed);
+        shared.mic_speech.store(
+            processed.speech.unwrap_or_default().to_bits(),
+            Ordering::Relaxed,
+        );
 
         let can = connected.load(Ordering::Relaxed) && !c.muted && !c.disabled;
         let mut talk = can
             && match c.mode {
                 Mode::PushToTalk => c.ptt || c.whisper,
-                Mode::Voice => db > c.threshold_db,
+                Mode::Voice => voice_activated(c.activation, c.threshold_db, db, processed.speech),
             };
         if talk {
             hold = if c.mode == Mode::PushToTalk { 5 } else { 25 };
@@ -343,6 +470,9 @@ fn mic_loop(
             talk = true;
         }
         if talk {
+            if let Some(recording) = shared.recording.lock().unwrap().clone() {
+                recording.microphone(&pcm);
+            }
             if let Ok(data) = encoder.encode(&pcm) {
                 send(&Out::Mic {
                     data,
@@ -364,5 +494,114 @@ fn mic_loop(
             hold = 0;
         }
         shared.transmitting.store(sending, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn threshold_and_speech_activation_have_distinct_decisions() {
+        assert!(voice_activated(Activation::Threshold, -50.0, -40.0, None));
+        assert!(!voice_activated(Activation::Threshold, -50.0, -60.0, None));
+        assert!(voice_activated(Activation::Speech, -10.0, -60.0, Some(0.8)));
+        assert!(!voice_activated(
+            Activation::Speech,
+            -80.0,
+            -20.0,
+            Some(0.2)
+        ));
+    }
+
+    #[test]
+    fn speech_activation_falls_back_to_db_without_rnnoise() {
+        assert!(voice_activated(Activation::Speech, -50.0, -40.0, None));
+        assert!(!voice_activated(Activation::Speech, -50.0, -60.0, None));
+    }
+
+    fn sound(sequence: i64) -> Sound {
+        Sound {
+            channel: 1,
+            sender: 1,
+            data: vec![1],
+            sequence,
+            kind: SoundKind::Group,
+            category: None,
+        }
+    }
+
+    fn test_channel() -> Channel {
+        Channel {
+            decoder: Decoder::new().unwrap(),
+            last: 0,
+            used: Instant::now(),
+            pending: BTreeMap::new(),
+            pending_since: None,
+        }
+    }
+
+    #[test]
+    fn packet_buffer_reorders_without_unbounded_waiting() {
+        let mut channel = test_channel();
+        let now = Instant::now();
+        assert!(channel.accept(sound(2), now).is_empty());
+        assert!(channel.accept(sound(4), now).is_empty());
+        let ready = channel.accept(sound(1), now);
+        assert_eq!(ready.iter().map(|s| s.sequence).collect::<Vec<_>>(), [1, 2]);
+        channel.last = 2;
+        let ready = channel.accept(sound(3), now);
+        assert_eq!(ready.iter().map(|s| s.sequence).collect::<Vec<_>>(), [3, 4]);
+
+        let mut channel = test_channel();
+        assert!(channel.accept(sound(2), now).is_empty());
+        channel.pending_since = Some(now - Duration::from_millis(61));
+        let ready = channel.accept(sound(4), now);
+        assert_eq!(ready.iter().map(|s| s.sequence).collect::<Vec<_>>(), [2]);
+        for sequence in 10..30 {
+            channel.accept(sound(sequence), now);
+            assert!(channel.pending.len() <= 8);
+        }
+    }
+
+    #[test]
+    fn spatial_modes_keep_distance_and_panning_separate() {
+        let listener = crate::mix::Listener::default();
+        let at = [-10.0, 0.0, 0.0];
+        let normal = spatial_gains(SpatialMode::Normal, &listener, at, 48.0).unwrap();
+        let reduced = spatial_gains(SpatialMode::Reduced, &listener, at, 48.0).unwrap();
+        assert!(normal[0] < normal[1]);
+        assert_eq!(reduced[0], reduced[1]);
+        assert!(reduced[0] < 1.0);
+        assert_eq!(
+            spatial_gains(SpatialMode::Disabled, &listener, at, 48.0),
+            Some([1.0, 1.0])
+        );
+    }
+
+    #[test]
+    fn category_volume_matches_svc_parent_rules() {
+        let mut controls = Controls::default();
+        controls.category_volumes.insert("music".into(), 0.5);
+        controls.category_volumes.insert("ambient".into(), 0.5);
+        controls.category_volumes.insert("other".into(), 0.25);
+        controls.category_volumes.insert("loud".into(), 1.5);
+        controls.category_volumes.insert("child".into(), 2.0);
+        controls.category_volumes.insert("capped".into(), 2.0);
+        controls.category_volumes.insert("max".into(), 2.0);
+        let mut parents = HashMap::new();
+        parents.insert("music".into(), Some("ambient".into()));
+        parents.insert("ambient".into(), None);
+        parents.insert("loud".into(), Some("ambient".into()));
+        parents.insert("child".into(), Some("music".into()));
+        parents.insert("capped".into(), Some("max".into()));
+        parents.insert("max".into(), None);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.25);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("loud")), 0.75);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("child")), 2.0);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("capped")), 2.0);
+        assert_eq!(source_volume(&controls, &parents, 1, None), 0.25);
+        controls.player_volumes.insert(1, 0.8);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.8);
     }
 }

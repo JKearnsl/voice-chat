@@ -1,7 +1,7 @@
 use super::hud::{GREEN, GREY, RED, YELLOW};
 use super::voice::Voice;
-use super::{ui, voice};
-use crate::audio;
+use super::{Activation, SpatialMode, ui, voice};
+use crate::audio::{self, testing};
 use crate::i18n::{fmt, strings};
 use crate::net::{IDLE_LEVEL_DB, Status};
 use crate::proto::{self, COMPAT_27};
@@ -76,7 +76,11 @@ impl Voice {
             .into_iter()
             .map(|(uuid, name)| ui::VolumeRow {
                 uuid,
+                category: None,
                 name,
+                description: None,
+                icon: None,
+                indented: false,
                 volume: self
                     .settings
                     .player_volumes
@@ -107,13 +111,55 @@ impl Voice {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.uuid.cmp(&b.uuid))
         });
+        if let Some(session) = &self.session {
+            let categories = &session.categories;
+            let mut roots: Vec<_> = categories
+                .values()
+                .filter(|category| {
+                    category.parent.as_ref().is_none_or(|parent| {
+                        categories
+                            .get(parent)
+                            .is_none_or(|category| category.parent.is_some())
+                    })
+                })
+                .collect();
+            roots.sort_by_cached_key(|category| category.name.to_lowercase());
+            for root in roots {
+                let mut children: Vec<_> = categories
+                    .values()
+                    .filter(|category| category.parent.as_deref() == Some(root.id.as_str()))
+                    .collect();
+                children.sort_by_cached_key(|category| category.name.to_lowercase());
+                for (category, indented) in std::iter::once((root, false))
+                    .chain(children.into_iter().map(|category| (category, true)))
+                {
+                    rows.push(ui::VolumeRow {
+                        uuid: 0,
+                        category: Some(category.id.clone()),
+                        name: category.name.clone(),
+                        description: category.description.clone(),
+                        icon: category.icon.clone(),
+                        indented,
+                        volume: self
+                            .settings
+                            .category_volumes
+                            .get(&category.id)
+                            .copied()
+                            .unwrap_or(100),
+                        speaking: false,
+                        activity: 0,
+                        distance: None,
+                    });
+                }
+            }
+        }
         if let Some(order) = &self.volume_order {
             let rank: HashMap<_, _> = order
                 .iter()
                 .enumerate()
-                .map(|(index, uuid)| (*uuid, index))
+                .map(|(index, key)| (key.clone(), index))
                 .collect();
-            rows.sort_by_key(|row| rank.get(&row.uuid).copied().unwrap_or(order.len()));
+            rows.sort_by_key(|row| rank.get(&row.key()).copied().unwrap_or(order.len()));
         }
         rows
     }
@@ -123,6 +169,30 @@ impl Voice {
         let screen = self.menu.screen;
         let connected = session.is_some_and(|s| s.secret.is_some())
             && *self.shared.status.lock().unwrap() == Status::Connected;
+        let recording = self.shared.recording.lock().unwrap().clone();
+        let can_invite = connected && session.is_some_and(|session| session.group.is_some());
+        let invite_players = if screen == ui::Screen::Invite {
+            session
+                .map(|session| {
+                    let own = session.secret.as_ref().map(|secret| secret.player);
+                    let mut players: Vec<_> = session
+                        .states
+                        .values()
+                        .filter(|player| {
+                            Some(player.uuid) != own
+                                && !player.disconnected
+                                && player.group != session.group
+                                && valid_player_name(&player.name)
+                        })
+                        .map(|player| (player.uuid, player.name.clone()))
+                        .collect();
+                    players.sort_by_cached_key(|(_, name)| name.to_lowercase());
+                    players
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut groups: Vec<ui::GroupRow> = session
             .filter(|_| matches!(screen, ui::Screen::Main | ui::Screen::Groups))
             .map(|s| {
@@ -147,12 +217,24 @@ impl Voice {
         ui::View {
             status: self.status_line(),
             settings: self.settings.clone(),
-            level_db: if connected {
+            level_db: if connected || self.mic_test.is_some() {
                 self.shared.level()
             } else {
                 IDLE_LEVEL_DB
             },
+            speech: if connected || self.mic_test.is_some() {
+                self.shared.speech()
+            } else {
+                0.0
+            },
+            mic_test: self.mic_test.is_some(),
+            speaker_test: self.speaker_test.is_some(),
             connected,
+            recording_allowed: connected
+                && session
+                    .and_then(|s| s.secret.as_ref())
+                    .is_some_and(|secret| secret.allow_recording),
+            recording: recording.as_ref().map(|recording| recording.duration()),
             groups_enabled: session
                 .and_then(|s| s.secret.as_ref())
                 .is_some_and(|s| s.groups),
@@ -172,13 +254,20 @@ impl Voice {
             } else {
                 Vec::new()
             },
+            can_invite,
+            invite_players,
         }
     }
 
     /// What a click or Enter in the menu asks of the voice chat.
     pub(super) fn menu_action(&mut self, action: ui::Action) {
         use ui::Action as A;
-        let Some(action) = self.menu.act(action) else {
+        let was_settings = self.menu.screen == ui::Screen::Settings;
+        let action = self.menu.act(action);
+        if was_settings && self.menu.screen != ui::Screen::Settings {
+            self.stop_audio_tests();
+        }
+        let Some(action) = action else {
             return;
         };
         let group_name = |v: &Voice, id: u128| {
@@ -199,8 +288,47 @@ impl Voice {
                 self.settings.player_volumes.insert(uuid, volume.min(200));
                 self.save();
             }
-            A::Gain(d) => {
+            A::CategoryVolume(id, volume) => {
+                self.settings.category_volumes.insert(id, volume.min(200));
+                self.save();
+            }
+            A::Gain(d) if !self.settings.auto_gain => {
                 self.settings.mic_gain = (self.settings.mic_gain as i32 + d).clamp(25, 500) as u32;
+                self.save();
+            }
+            A::ToggleNoise => {
+                self.settings.noise_suppression = !self.settings.noise_suppression;
+                self.save();
+            }
+            A::ToggleAutoGain => {
+                self.settings.auto_gain = !self.settings.auto_gain;
+                self.save();
+            }
+            A::ToggleMicTest => self.toggle_mic_test(),
+            A::ToggleSpeakerTest => self.toggle_speaker_test(),
+            A::ToggleRecording => self.toggle_recording(),
+            A::OutputBuffer(change) => {
+                self.settings.output_buffer =
+                    (self.settings.output_buffer as i32 + change).clamp(1, 8) as u32;
+                self.save();
+            }
+            A::TogglePacketBuffering => {
+                self.settings.packet_buffering = !self.settings.packet_buffering;
+                self.save();
+            }
+            A::CycleSpatial => {
+                self.settings.spatial_mode = match self.settings.spatial_mode {
+                    SpatialMode::Normal => SpatialMode::Reduced,
+                    SpatialMode::Reduced => SpatialMode::Disabled,
+                    SpatialMode::Disabled => SpatialMode::Normal,
+                };
+                self.save();
+            }
+            A::CycleActivation => {
+                self.settings.activation = match self.settings.activation {
+                    Activation::Threshold => Activation::Speech,
+                    Activation::Speech => Activation::Threshold,
+                };
                 self.save();
             }
             A::PickDevice { input, name } => {
@@ -217,6 +345,19 @@ impl Voice {
             A::ThresholdAt(frac) => {
                 self.set_threshold(frac);
                 self.save();
+            }
+            A::Invite(id) => {
+                let name = self
+                    .session
+                    .as_ref()
+                    .and_then(|session| session.states.get(&id))
+                    .map(|player| player.name.clone());
+                if let Some(name) = name {
+                    self.commands.push(format!("voicechat invite {name}"));
+                    self.menu
+                        .say(fmt(strings().invite_sending, &[&name]), false);
+                    self.menu.screen = ui::Screen::Groups;
+                }
             }
             A::Join(id) => match group_name(self, id) {
                 Some((_, true)) => {
@@ -289,12 +430,21 @@ pub fn menu_is_open() -> bool {
 
 /// The game's screen is (`ours`) or isn't the menu.
 pub fn menu_sync(ours: bool) {
-    voice().menu.sync_open(ours);
+    let mut v = voice();
+    v.menu.sync_open(ours);
+    if !ours {
+        v.stop_audio_tests();
+    }
 }
 
 /// Whether the game should close the menu now (once).
 pub fn menu_take_close() -> bool {
-    voice().menu.take_close()
+    let mut v = voice();
+    let close = v.menu.take_close();
+    if close {
+        v.stop_audio_tests();
+    }
+    close
 }
 
 /// Draws the menu; `hotkeys` are what each key does and its key's name.
@@ -305,6 +455,22 @@ pub fn menu_draw(
     hotkeys: Vec<(String, String)>,
 ) -> Vec<ui::Draw> {
     let mut v = voice();
+    if v.speaker_test
+        .is_some_and(|started| started.elapsed() >= testing::SPEAKER_DURATION)
+    {
+        v.speaker_test = None;
+    }
+    let recording_error = v
+        .shared
+        .recording
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|recording| recording.take_error());
+    if let Some(error) = recording_error {
+        *v.shared.recording.lock().unwrap() = None;
+        v.menu.say(fmt(strings().recording_failed, &[&error]), true);
+    }
     if v.menu.screen == ui::Screen::Settings
         && (v.device_list.is_none()
             || v.devices_scanned
@@ -315,7 +481,12 @@ pub fn menu_draw(
     }
     if v.menu.screen == ui::Screen::Volumes {
         if v.volume_order.is_none() {
-            v.volume_order = Some(v.volume_sources().into_iter().map(|row| row.uuid).collect());
+            v.volume_order = Some(
+                v.volume_sources()
+                    .into_iter()
+                    .map(|row| row.key())
+                    .collect(),
+            );
         }
     } else {
         v.volume_order = None;
@@ -344,6 +515,10 @@ pub fn menu_drag(at: [f32; 2]) {
         Some(ui::Action::ThresholdAt(frac)) => v.set_threshold(frac),
         Some(ui::Action::PlayerVolume(uuid, volume)) => {
             v.settings.player_volumes.insert(uuid, volume);
+            v.apply_controls();
+        }
+        Some(ui::Action::CategoryVolume(id, volume)) => {
+            v.settings.category_volumes.insert(id, volume);
             v.apply_controls();
         }
         _ => {}
@@ -376,6 +551,12 @@ pub fn menu_char(c: char) {
 
 pub fn menu_scroll(steps: f64) {
     voice().menu.scroll_by(steps.signum() as i32);
+}
+
+fn valid_player_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 16
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 /// `key.keyboard.v` → `v`: the character a key types, for single letters

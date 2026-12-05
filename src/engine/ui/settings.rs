@@ -1,6 +1,7 @@
 use super::widgets::{INK, INK_FAINT, INK_SOFT, inside};
 use super::{Action, Menu, Out, View, Widget};
 use crate::i18n::{fmt, game_translation, strings};
+use crate::{Activation, SpatialMode};
 
 impl Menu {
     pub(super) fn draw_controls(
@@ -14,16 +15,17 @@ impl Menu {
     ) {
         let s = &view.settings;
         let (devices_h, levels_h, hotkeys_h, gap) = if compact {
-            (53.0, 76.0, 71.0, 5.0)
+            (50.0, 99.0, 61.0, 3.0)
         } else {
-            (55.0, 76.0, 97.0, 3.0)
+            (55.0, 106.0, 97.0, 3.0)
         };
         let ix = x + 8.0;
         let iw = w - 16.0;
+        let picker_w = iw - 58.0;
         let mut y = top;
 
         out.settings_card([x, y, w, devices_h], strings().devices);
-        let input_y = y + if compact { 20.0 } else { 21.0 };
+        let input_y = y + if compact { 19.0 } else { 21.0 };
         let input = s
             .input_device
             .clone()
@@ -31,13 +33,23 @@ impl Menu {
         out.device_picker(
             ix,
             input_y,
-            iw,
+            picker_w,
             strings().microphone,
             &input,
             Action::OpenDrop { input: true },
         );
         self.drop_anchor_in = out.widgets.last().map(|wd| wd.rect);
-        let output_y = y + if compact { 36.0 } else { 38.0 };
+        out.button(
+            [ix + iw - 54.0, input_y, 54.0, 14.0],
+            if view.mic_test {
+                strings().stop
+            } else {
+                strings().start
+            },
+            Action::ToggleMicTest,
+            None,
+        );
+        let output_y = y + if compact { 34.0 } else { 38.0 };
         let output = s
             .output_device
             .clone()
@@ -45,12 +57,22 @@ impl Menu {
         out.device_picker(
             ix,
             output_y,
-            iw,
+            picker_w,
             strings().speakers,
             &output,
             Action::OpenDrop { input: false },
         );
         self.drop_anchor_out = out.widgets.last().map(|wd| wd.rect);
+        out.button(
+            [ix + iw - 54.0, output_y, 54.0, 14.0],
+            if view.speaker_test {
+                strings().stop
+            } else {
+                strings().start
+            },
+            Action::ToggleSpeakerTest,
+            None,
+        );
         y += devices_h + gap;
 
         out.settings_card([x, y, w, levels_h], strings().levels);
@@ -63,39 +85,101 @@ impl Menu {
             Action::Volume(-25),
             Action::Volume(25),
         );
-        let gain_y = y + if compact { 34.0 } else { 36.0 };
+        let gain_y = y + if compact { 33.0 } else { 36.0 };
+        let gain = if s.auto_gain {
+            strings().automatic.to_owned()
+        } else {
+            format!("{}%", s.mic_gain)
+        };
         out.stepper(
             [ix, gain_y],
             iw,
             strings().mic_gain,
-            &format!("{}%", s.mic_gain),
-            Action::Gain(-25),
-            Action::Gain(25),
+            &gain,
+            if s.auto_gain {
+                Action::ToggleAutoGain
+            } else {
+                Action::Gain(-25)
+            },
+            if s.auto_gain {
+                Action::ToggleAutoGain
+            } else {
+                Action::Gain(25)
+            },
         );
-        let activation_y = y + if compact { 49.0 } else { 52.0 };
-        out.text(strings().activation_level, [ix, activation_y], INK);
-        let value = format!("{} dB", s.threshold);
-        out.text(
-            &value,
-            [ix + iw - out.width(&value), activation_y],
-            INK_SOFT,
+        let noise_y = y + if compact { 46.0 } else { 50.0 };
+        let toggle_gap = 4.0;
+        let toggle_w = (iw - toggle_gap) / 2.0;
+        out.toggle(
+            [ix, noise_y, toggle_w, 14.0],
+            strings().noise_suppression,
+            if s.noise_suppression {
+                strings().on
+            } else {
+                strings().off
+            },
+            Action::ToggleNoise,
         );
-        let meter_y = y + if compact { 59.0 } else { 63.0 };
-        out.vu_meter(
-            ix,
-            meter_y,
+        out.toggle(
+            [ix + toggle_w + toggle_gap, noise_y, toggle_w, 14.0],
+            strings().auto_gain,
+            if s.auto_gain {
+                strings().on
+            } else {
+                strings().off
+            },
+            Action::ToggleAutoGain,
+        );
+        let method_y = y + if compact { 59.0 } else { 64.0 };
+        out.stepper(
+            [ix, method_y],
             iw,
-            view.level_db,
-            s.threshold,
-            self.threshold_drag,
+            strings().activation_method,
+            match s.activation {
+                Activation::Threshold => strings().activation_level,
+                Activation::Speech => strings().speech,
+            },
+            Action::CycleActivation,
+            Action::CycleActivation,
         );
+        let activation_y = y + if compact { 74.0 } else { 82.0 };
+        let meter_y = y + if compact { 85.0 } else { 93.0 };
+        match s.activation {
+            Activation::Threshold => {
+                out.text(strings().activation_level, [ix, activation_y], INK);
+                let value = format!("{} dB", s.threshold);
+                out.text(
+                    &value,
+                    [ix + iw - out.width(&value), activation_y],
+                    INK_SOFT,
+                );
+                out.vu_meter(
+                    ix,
+                    meter_y,
+                    iw,
+                    view.level_db,
+                    s.threshold,
+                    self.threshold_drag,
+                );
+            }
+            Activation::Speech => {
+                out.text(strings().speech_probability, [ix, activation_y], INK);
+                let value = format!("{}%", (view.speech * 100.0).round() as u32);
+                out.text(
+                    &value,
+                    [ix + iw - out.width(&value), activation_y],
+                    INK_SOFT,
+                );
+                out.speech_meter(ix, meter_y, iw, view.speech);
+            }
+        }
         y += levels_h + gap;
 
         out.settings_card([x, y, w, hotkeys_h], strings().hotkeys);
         if compact {
             let column_gap = 6.0;
             let column_w = (iw - column_gap) / 2.0;
-            for (i, (what, key)) in view.hotkeys.iter().enumerate() {
+            for (i, (what, key)) in view.hotkeys.iter().take(5).enumerate() {
                 let column = i / 3;
                 let row = i % 3;
                 let rx = ix + column as f32 * (column_w + column_gap);
@@ -109,7 +193,7 @@ impl Menu {
                 );
             }
         } else {
-            for (i, (what, key)) in view.hotkeys.iter().enumerate() {
+            for (i, (what, key)) in view.hotkeys.iter().take(5).enumerate() {
                 let ry = y + 21.0 + i as f32 * 13.0;
                 let bound = *key != strings().not_bound && key != "not bound";
                 let key_w = out.key_cap(ix + iw, ry, 90.0, key, bound);
@@ -120,9 +204,52 @@ impl Menu {
                 );
             }
         }
-        let hint_y = y + if compact { 60.0 } else { 86.0 };
-        let change_keys = fmt(strings().change_keys, &[crate::engine::NAME]);
-        out.text(&out.fit(&change_keys, iw), [ix, hint_y], INK_FAINT);
+        if !compact {
+            let change_keys = fmt(strings().change_keys, &[crate::engine::NAME]);
+            out.text(&out.fit(&change_keys, iw), [ix, y + 86.0], INK_FAINT);
+        }
+    }
+
+    pub(super) fn draw_advanced(&self, out: &mut Out<'_>, view: &View, x: f32, top: f32, w: f32) {
+        out.settings_card([x, top, w, 106.0], strings().advanced);
+        let ix = x + 8.0;
+        let iw = w - 16.0;
+        let settings = &view.settings;
+        out.stepper(
+            [ix, top + 22.0],
+            iw,
+            strings().output_buffer,
+            &format!("{} ms", settings.output_buffer * 20),
+            Action::OutputBuffer(-1),
+            Action::OutputBuffer(1),
+        );
+        out.text(
+            &out.fit(strings().output_buffer_hint, iw),
+            [ix, top + 40.0],
+            INK_FAINT,
+        );
+        out.toggle(
+            [ix, top + 57.0, iw, 14.0],
+            strings().reorder_packets,
+            if settings.packet_buffering {
+                strings().on
+            } else {
+                strings().off
+            },
+            Action::TogglePacketBuffering,
+        );
+        out.stepper(
+            [ix, top + 78.0],
+            iw,
+            strings().spatial_audio,
+            match settings.spatial_mode {
+                SpatialMode::Normal => strings().kind_normal,
+                SpatialMode::Reduced => strings().reduced,
+                SpatialMode::Disabled => strings().off,
+            },
+            Action::CycleSpatial,
+            Action::CycleSpatial,
+        );
     }
 
     /// The open device list: a dark popup under its picker with the OS

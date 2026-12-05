@@ -40,6 +40,8 @@ pub enum Screen {
     Settings,
     Groups,
     Volumes,
+    Invite,
+    Advanced,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +51,17 @@ pub enum Action {
     Mode,
     Volume(i32),
     PlayerVolume(u128, u32),
+    CategoryVolume(String, u32),
     Gain(i32),
+    ToggleNoise,
+    ToggleAutoGain,
+    ToggleMicTest,
+    ToggleSpeakerTest,
+    ToggleRecording,
+    OutputBuffer(i32),
+    TogglePacketBuffering,
+    CycleSpatial,
+    CycleActivation,
     /// Pointer on the level meter; the fraction along its handle track
     /// (0.0 = quiet, 1.0 = loud).
     ThresholdAt(f32),
@@ -65,6 +77,7 @@ pub enum Action {
     /// Scroll the open device list.
     DropScroll(i32),
     Join(u128),
+    Invite(u128),
     JoinWithPassword,
     CancelJoin,
     Leave,
@@ -85,6 +98,7 @@ pub enum Field {
     Password,
     JoinPassword,
     Search,
+    InviteSearch,
 }
 
 /// A device list open under a picker.
@@ -104,14 +118,32 @@ pub struct GroupRow {
     pub ours: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum VolumeKey {
+    Source(u128),
+    Category(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VolumeRow {
     pub uuid: u128,
+    pub category: Option<String>,
     pub name: String,
+    pub description: Option<String>,
+    pub icon: Option<Box<[u32; 256]>>,
+    pub indented: bool,
     pub volume: u32,
     pub speaking: bool,
     pub activity: u32,
     pub distance: Option<f64>,
+}
+
+impl VolumeRow {
+    pub fn key(&self) -> VolumeKey {
+        self.category
+            .clone()
+            .map_or(VolumeKey::Source(self.uuid), VolumeKey::Category)
+    }
 }
 
 /// The voice chat as the menu shows it this frame.
@@ -119,7 +151,12 @@ pub struct View {
     pub status: (String, u32),
     pub settings: Settings,
     pub level_db: f32,
+    pub speech: f32,
+    pub mic_test: bool,
+    pub speaker_test: bool,
     pub connected: bool,
+    pub recording_allowed: bool,
+    pub recording: Option<std::time::Duration>,
     pub groups_enabled: bool,
     pub groups: Vec<GroupRow>,
     /// The hotkeys: what each does and the key bound to it, already named.
@@ -127,6 +164,8 @@ pub struct View {
     /// Input and output device names for the settings screen.
     pub devices: (Vec<String>, Vec<String>),
     pub volume_sources: Vec<VolumeRow>,
+    pub can_invite: bool,
+    pub invite_players: Vec<(u128, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,9 +193,10 @@ pub struct Menu {
     pub join_password: String,
     pub message: Option<(String, u32)>,
     volume_search: String,
+    invite_search: String,
     scroll: usize,
     threshold_drag: bool,
-    volume_drag: Option<u128>,
+    volume_drag: Option<VolumeKey>,
     /// The device list open under a picker, if any.
     dropdown: Option<Dropdown>,
     /// Where each device picker's face was drawn last frame, so the dropdown
@@ -184,6 +224,7 @@ impl Menu {
         self.creating = false;
         self.join_password.clear();
         self.volume_search.clear();
+        self.invite_search.clear();
         self.dropdown = None;
         self.threshold_drag = false;
         self.volume_drag = None;
@@ -220,6 +261,10 @@ impl Menu {
                     *uuid,
                     (slider_fraction(w.rect, at) * 200.0).round() as u32,
                 ),
+                Action::CategoryVolume(id, _) => Action::CategoryVolume(
+                    id.clone(),
+                    (slider_fraction(w.rect, at) * 200.0).round() as u32,
+                ),
                 other => other.clone(),
             })
     }
@@ -242,16 +287,26 @@ impl Menu {
                 .rect;
             return Some(Action::ThresholdAt(slider_fraction(rect, at)));
         }
-        let uuid = self.volume_drag?;
-        let rect = self
-            .widgets
-            .iter()
-            .find(|w| matches!(w.action, Action::PlayerVolume(id, _) if id == uuid))?
-            .rect;
-        Some(Action::PlayerVolume(
-            uuid,
-            (slider_fraction(rect, at) * 200.0).round() as u32,
-        ))
+        let key = self.volume_drag.as_ref()?;
+        let volume = |rect| (slider_fraction(rect, at) * 200.0).round() as u32;
+        match key {
+            VolumeKey::Source(uuid) => {
+                let rect = self
+                    .widgets
+                    .iter()
+                    .find(|w| matches!(w.action, Action::PlayerVolume(id, _) if id == *uuid))?
+                    .rect;
+                Some(Action::PlayerVolume(*uuid, volume(rect)))
+            }
+            VolumeKey::Category(category) => {
+                let rect = self
+                    .widgets
+                    .iter()
+                    .find(|w| matches!(&w.action, Action::CategoryVolume(id, _) if id == category))?
+                    .rect;
+                Some(Action::CategoryVolume(category.clone(), volume(rect)))
+            }
+        }
     }
 
     pub fn end_drag(&mut self) -> bool {
@@ -266,6 +321,7 @@ impl Menu {
             Field::Password => &mut self.password,
             Field::JoinPassword => &mut self.join_password,
             Field::Search => &mut self.volume_search,
+            Field::InviteSearch => &mut self.invite_search,
         }
     }
 
@@ -278,7 +334,7 @@ impl Menu {
         let Some(f) = self.focus else { return };
         let max = match f {
             Field::Name => NAME_MAX,
-            Field::Search => SEARCH_MAX,
+            Field::Search | Field::InviteSearch => SEARCH_MAX,
             _ => PASSWORD_MAX,
         };
         let field = self.field_mut(f);
@@ -323,6 +379,8 @@ impl Menu {
             "key.keyboard.tab" => {
                 self.focus = if self.screen == Screen::Volumes {
                     Some(Field::Search)
+                } else if self.screen == Screen::Invite {
+                    Some(Field::InviteSearch)
                 } else {
                     match (self.focus, shift) {
                         (Some(Field::JoinPassword), _) => Some(Field::JoinPassword),
@@ -338,7 +396,7 @@ impl Menu {
             }
             "key.keyboard.enter" | "key.keyboard.keypad.enter" => match self.focus {
                 Some(Field::JoinPassword) => return Some(Action::JoinWithPassword),
-                Some(Field::Search) | None => {}
+                Some(Field::Search | Field::InviteSearch) | None => {}
                 Some(_) => return Some(Action::Create),
             },
             "key.keyboard.up" => self.scroll = self.scroll.saturating_sub(1),
@@ -374,9 +432,11 @@ impl Menu {
         out.fill([0.0, 0.0, size[0], size[1]], 0x8000_0000);
         match self.screen {
             Screen::Main => self.draw_main(&mut out, view, size),
-            Screen::Settings | Screen::Groups | Screen::Volumes => {
-                self.draw_sub(&mut out, view, size)
-            }
+            Screen::Settings
+            | Screen::Groups
+            | Screen::Volumes
+            | Screen::Invite
+            | Screen::Advanced => self.draw_sub(&mut out, view, size),
         }
         if let Some(tip) = out.tip.take() {
             draw_tooltip(&mut out, &tip, size);
@@ -387,13 +447,18 @@ impl Menu {
 
     fn draw_sub(&mut self, out: &mut Out<'_>, view: &View, size: [f32; 2]) {
         let settings = self.screen == Screen::Settings;
-        let compact = settings && size[1] < 270.0;
-        let narrow = matches!(self.screen, Screen::Settings | Screen::Volumes);
+        let compact = settings && size[1] < 310.0;
+        let narrow = matches!(
+            self.screen,
+            Screen::Settings | Screen::Volumes | Screen::Invite | Screen::Advanced
+        );
         let w = (size[0] - 16.0)
             .min(if narrow { 320.0 } else { 340.0 })
             .max(if narrow { 220.0 } else { 240.0 });
         let h = if settings {
-            if compact { 235.0 } else { 263.0 }
+            if compact { 240.0 } else { 293.0 }
+        } else if self.screen == Screen::Advanced {
+            160.0
         } else {
             (size[1] - 16.0).clamp(216.0, 240.0)
         };
@@ -406,9 +471,19 @@ impl Menu {
             Screen::Settings => strings().settings,
             Screen::Groups => strings().groups,
             Screen::Volumes => strings().player_volumes,
+            Screen::Invite => strings().invite,
+            Screen::Advanced => strings().advanced,
             Screen::Main => strings().voice_chat,
         };
         out.heading(title, x0 + pad, y0 + 7.0);
+        if settings {
+            out.button(
+                [x0 + w - pad - 102.0, y0 + 5.0, 48.0, 14.0],
+                strings().advanced,
+                Action::Open(Screen::Advanced),
+                None,
+            );
+        }
         out.button(
             [x0 + w - pad - 48.0, y0 + 5.0, 48.0, 14.0],
             strings().back,
@@ -434,6 +509,8 @@ impl Menu {
             }
             Screen::Groups => self.draw_groups(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
             Screen::Volumes => self.draw_volumes(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            Screen::Invite => self.draw_invites(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            Screen::Advanced => self.draw_advanced(out, view, cx, y0 + 24.0, cw),
             Screen::Main => {}
         }
     }
@@ -454,8 +531,12 @@ impl Menu {
                 return Some(Action::ThresholdAt(frac));
             }
             Action::PlayerVolume(uuid, volume) => {
-                self.volume_drag = Some(uuid);
+                self.volume_drag = Some(VolumeKey::Source(uuid));
                 return Some(Action::PlayerVolume(uuid, volume));
+            }
+            Action::CategoryVolume(id, volume) => {
+                self.volume_drag = Some(VolumeKey::Category(id.clone()));
+                return Some(Action::CategoryVolume(id, volume));
             }
             Action::Kind => self.kind = (self.kind + 1) % 3,
             Action::ShowCreate => {

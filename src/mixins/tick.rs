@@ -41,6 +41,9 @@ fn voicechat_tick(game: &mut crate::game::Game<'_>) {
             horizon_protocol::packets::configuration::CustomPayload { channel, data },
         ));
     }
+    for command in done.commands {
+        crate::game::remote::voicechat_audio::send_command(game, &command);
+    }
     for line in done.chat {
         game.native_chat(&line);
     }

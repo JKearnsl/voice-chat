@@ -1,4 +1,4 @@
-use super::{Action, Draw, Widget};
+use super::{Action, Draw, VolumeKey, Widget};
 
 // The designer's panels (their opaque content is the top-left WxH of each
 // 256x256 sheet). The main menu is nine-sliced up to 224x72 so the status
@@ -33,6 +33,8 @@ pub(super) const IC_PLAYER_VOLUME: &str = "voice_chat:gui/icon_player_volume";
 pub(super) const IC_LOCK: &str = "voice_chat:gui/icon_lock";
 pub(super) const IC_JOIN: &str = "voice_chat:gui/icon_join";
 pub(super) const IC_LEAVE: &str = "voice_chat:gui/icon_leave";
+pub(super) const IC_RECORD: &str = "voice_chat:gui/icon_record";
+pub(super) const IC_INVITE: &str = "voice_chat:gui/icon_invite";
 
 // Readable ink on the designer's light-grey panel (no drop shadow).
 pub(super) const INK: u32 = 0x3F_3F3F;
@@ -365,8 +367,26 @@ impl Out<'_> {
         self.text_sh("\u{25BC}", [nx + nw - 10.0, y + 3.0], BTN_INK);
         self.widgets.push(Widget { rect, action: open });
     }
-    /// The full VU strip sits under a smooth dark veil driven by the live
-    /// microphone level. The vanilla slider handle marks the threshold.
+    pub(super) fn toggle(&mut self, rect: [f32; 4], label: &str, value: &str, action: Action) {
+        let [x, y, w, h] = rect;
+        let hover = inside(rect, self.mouse);
+        self.fill(rect, BTN_OUT);
+        self.fill(
+            [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
+            if hover { BTN_FACE_HOVER } else { BTN_FACE },
+        );
+        self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], BTN_TOP);
+        self.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], BTN_BOT);
+        let value_w = self.width(value);
+        self.text_sh(
+            &self.fit(label, w - value_w - 12.0),
+            [x + 4.0, y + 3.0],
+            BTN_INK,
+        );
+        self.text_sh(value, [x + w - value_w - 4.0, y + 3.0], BTN_INK);
+        self.widgets.push(Widget { rect, action });
+    }
+
     pub(super) fn vu_meter(
         &mut self,
         x: f32,
@@ -376,43 +396,74 @@ impl Out<'_> {
         threshold: i32,
         dragging: bool,
     ) {
+        let level = (level_db + 80.0) / 80.0;
+        let threshold = (threshold + 80) as f32 / 80.0;
+        self.meter([x, y, w, 10.0], level, Some(threshold), true, dragging);
+    }
+
+    pub(super) fn speech_meter(&mut self, x: f32, y: f32, w: f32, probability: f32) {
+        self.meter(
+            [x, y, w, 10.0],
+            probability,
+            Some(crate::net::SPEECH_THRESHOLD),
+            false,
+            false,
+        );
+    }
+
+    fn meter(
+        &mut self,
+        rect: [f32; 4],
+        level: f32,
+        threshold: Option<f32>,
+        interactive: bool,
+        dragging: bool,
+    ) {
+        let [x, y, w, _] = rect;
         let (dx, dy, dw, dh) = (x + 1.0, y + 1.0, w - 2.0, 8.0);
-        let rect = [x, y, w, 10.0];
         self.fill(rect, VU_FRAME);
         self.fill([dx, dy, dw, dh], VU_BG);
         self.sprite(TRACK, [0.0, 0.0, 226.0, 18.0], [dx, dy, dw, dh]);
 
-        let level = ((level_db + 80.0) / 80.0).clamp(0.0, 1.0);
-        let vx = dx + level * dw;
+        let vx = dx + level.clamp(0.0, 1.0) * dw;
         if vx < dx + dw {
             self.fill([vx, dy, dx + dw - vx, dh], 0x8010_1014);
         }
 
-        let thr = ((threshold + 80) as f32 / 80.0).clamp(0.0, 1.0);
-        let kx = x + thr * (w - 8.0);
-        let hover = dragging || inside(rect, self.mouse);
-        let handle_y = y - 3.0;
-        self.fill([kx, handle_y, 8.0, 16.0], BTN_OUT);
-        self.fill(
-            [kx + 1.0, handle_y + 1.0, 6.0, 14.0],
-            if hover { BTN_FACE_HOVER } else { BTN_FACE },
-        );
-        self.sprite(
-            if hover {
-                SLIDER_HANDLE_HOVER
-            } else {
-                SLIDER_HANDLE
-            },
-            [0.0, 0.0, 8.0, 20.0],
-            [kx, handle_y, 8.0, 16.0],
-        );
-        self.widgets.push(Widget {
-            rect,
-            action: Action::ThresholdAt(0.0),
-        });
+        if let Some(threshold) = threshold {
+            let kx = x + threshold.clamp(0.0, 1.0) * (w - 8.0);
+            let hover = interactive && (dragging || inside(rect, self.mouse));
+            let handle_y = y - 3.0;
+            self.fill([kx, handle_y, 8.0, 16.0], BTN_OUT);
+            self.fill(
+                [kx + 1.0, handle_y + 1.0, 6.0, 14.0],
+                if hover { BTN_FACE_HOVER } else { BTN_FACE },
+            );
+            self.sprite(
+                if hover {
+                    SLIDER_HANDLE_HOVER
+                } else {
+                    SLIDER_HANDLE
+                },
+                [0.0, 0.0, 8.0, 20.0],
+                [kx, handle_y, 8.0, 16.0],
+            );
+        }
+        if interactive {
+            self.widgets.push(Widget {
+                rect,
+                action: Action::ThresholdAt(0.0),
+            });
+        }
     }
 
-    pub(super) fn volume_slider(&mut self, rect: [f32; 4], uuid: u128, value: u32, dragging: bool) {
+    pub(super) fn volume_slider(
+        &mut self,
+        rect: [f32; 4],
+        key: VolumeKey,
+        value: u32,
+        dragging: bool,
+    ) {
         let [x, y, w, h] = rect;
         let fraction = value.min(200) as f32 / 200.0;
         let track_y = y + (h - 6.0) / 2.0;
@@ -431,10 +482,11 @@ impl Out<'_> {
         );
         self.fill([kx + 1.0, y + 1.0, 6.0, 1.0], BTN_TOP);
         self.fill([kx + 1.0, y + h - 2.0, 6.0, 1.0], BTN_BOT);
-        self.widgets.push(Widget {
-            rect,
-            action: Action::PlayerVolume(uuid, value),
-        });
+        let action = match key {
+            VolumeKey::Source(uuid) => Action::PlayerVolume(uuid, value),
+            VolumeKey::Category(id) => Action::CategoryVolume(id, value),
+        };
+        self.widgets.push(Widget { rect, action });
     }
 
     /// A small ▲/▼ button at the side of an open device list.
