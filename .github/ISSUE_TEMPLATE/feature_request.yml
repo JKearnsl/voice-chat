@@ -1,0 +1,54 @@
+name: Feature request
+description: Propose a new capability or an improvement to existing behaviour
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+      description: Describe the use case or current limitation, not only the preferred implementation.
+      placeholder: When several players speak at once, I cannot quickly tell...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: Explain what should change from the player's point of view.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Audio capture or playback
+        - Voice connection
+        - Groups
+        - HUD or player indicators
+        - Settings or interface
+        - Installation or compatibility
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Mention other solutions or workarounds you considered, if any.
+  - type: textarea
+    id: media
+    attributes:
+      label: Mockups or references
+      description: Add screenshots, sketches, recordings, or links that help explain the proposal.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched existing issues for the same proposal.
+          required: true
+        - label: This request describes one focused improvement.
+          required: true
