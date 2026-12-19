@@ -1,5 +1,5 @@
-use super::widgets::{INK, INK_FAINT, INK_SOFT, inside};
-use super::{Action, Menu, Out, View, Widget};
+use super::widgets::{INK, INK_FAINT, INK_SOFT};
+use super::{Action, ComboKind, Menu, Out, View};
 use crate::i18n::{fmt, game_translation, strings};
 use crate::{Activation, SpatialMode};
 
@@ -15,9 +15,9 @@ impl Menu {
     ) {
         let s = &view.settings;
         let (devices_h, levels_h, hotkeys_h, gap) = if compact {
-            (50.0, 99.0, 61.0, 3.0)
+            (48.0, 106.0, 57.0, 2.0)
         } else {
-            (55.0, 106.0, 97.0, 3.0)
+            (56.0, 122.0, 99.0, 4.0)
         };
         let ix = x + 8.0;
         let iw = w - 16.0;
@@ -25,7 +25,7 @@ impl Menu {
         let mut y = top;
 
         out.settings_card([x, y, w, devices_h], strings().devices);
-        let input_y = y + if compact { 19.0 } else { 21.0 };
+        let input_y = y + if compact { 16.0 } else { 21.0 };
         let input = s
             .input_device
             .clone()
@@ -36,9 +36,8 @@ impl Menu {
             picker_w,
             strings().microphone,
             &input,
-            Action::OpenDrop { input: true },
+            Action::OpenCombo(ComboKind::InputDevice),
         );
-        self.drop_anchor_in = out.widgets.last().map(|wd| wd.rect);
         out.button(
             [ix + iw - 54.0, input_y, 54.0, 14.0],
             if view.mic_test {
@@ -49,7 +48,7 @@ impl Menu {
             Action::ToggleMicTest,
             None,
         );
-        let output_y = y + if compact { 34.0 } else { 38.0 };
+        let output_y = y + if compact { 32.0 } else { 38.0 };
         let output = s
             .output_device
             .clone()
@@ -60,9 +59,8 @@ impl Menu {
             picker_w,
             strings().speakers,
             &output,
-            Action::OpenDrop { input: false },
+            Action::OpenCombo(ComboKind::OutputDevice),
         );
-        self.drop_anchor_out = out.widgets.last().map(|wd| wd.rect);
         out.button(
             [ix + iw - 54.0, output_y, 54.0, 14.0],
             if view.speaker_test {
@@ -76,7 +74,7 @@ impl Menu {
         y += devices_h + gap;
 
         out.settings_card([x, y, w, levels_h], strings().levels);
-        let volume_y = y + if compact { 20.0 } else { 21.0 };
+        let volume_y = y + if compact { 18.0 } else { 21.0 };
         out.stepper(
             [ix, volume_y],
             iw,
@@ -85,7 +83,7 @@ impl Menu {
             Action::Volume(-25),
             Action::Volume(25),
         );
-        let gain_y = y + if compact { 33.0 } else { 36.0 };
+        let gain_y = y + if compact { 31.0 } else { 37.0 };
         let gain = if s.auto_gain {
             strings().automatic.to_owned()
         } else {
@@ -107,7 +105,7 @@ impl Menu {
                 Action::Gain(25)
             },
         );
-        let noise_y = y + if compact { 46.0 } else { 50.0 };
+        let noise_y = y + if compact { 45.0 } else { 53.0 };
         let toggle_gap = 4.0;
         let toggle_w = (iw - toggle_gap) / 2.0;
         out.toggle(
@@ -130,20 +128,20 @@ impl Menu {
             },
             Action::ToggleAutoGain,
         );
-        let method_y = y + if compact { 59.0 } else { 64.0 };
-        out.stepper(
-            [ix, method_y],
-            iw,
+        let method_y = y + if compact { 64.0 } else { 75.0 };
+        let combo_w = (iw * 0.40).clamp(92.0, 112.0);
+        out.combobox_row(
+            [ix, method_y, iw, 14.0],
+            iw - combo_w,
             strings().activation_method,
             match s.activation {
-                Activation::Threshold => strings().activation_level,
+                Activation::Threshold => strings().threshold,
                 Activation::Speech => strings().speech,
             },
-            Action::CycleActivation,
-            Action::CycleActivation,
+            Action::OpenCombo(ComboKind::Activation),
         );
-        let activation_y = y + if compact { 74.0 } else { 82.0 };
-        let meter_y = y + if compact { 85.0 } else { 93.0 };
+        let activation_y = y + if compact { 81.0 } else { 96.0 };
+        let meter_y = y + if compact { 92.0 } else { 107.0 };
         match s.activation {
             Activation::Threshold => {
                 out.text(strings().activation_level, [ix, activation_y], INK);
@@ -183,7 +181,7 @@ impl Menu {
                 let column = i / 3;
                 let row = i % 3;
                 let rx = ix + column as f32 * (column_w + column_gap);
-                let ry = y + 20.0 + row as f32 * 13.0;
+                let ry = y + 18.0 + row as f32 * 12.0;
                 let bound = *key != strings().not_bound && key != "not bound";
                 let key_w = out.key_cap(rx + column_w, ry, column_w * 0.55, key, bound);
                 out.text(
@@ -238,89 +236,124 @@ impl Menu {
             },
             Action::TogglePacketBuffering,
         );
-        out.stepper(
-            [ix, top + 78.0],
-            iw,
+        let spatial_combo_w = (iw * 0.40).clamp(92.0, 112.0);
+        out.combobox_row(
+            [ix, top + 76.0, iw, 14.0],
+            iw - spatial_combo_w,
             strings().spatial_audio,
             match settings.spatial_mode {
                 SpatialMode::Normal => strings().kind_normal,
                 SpatialMode::Reduced => strings().reduced,
                 SpatialMode::Disabled => strings().off,
             },
-            Action::CycleSpatial,
-            Action::CycleSpatial,
+            Action::OpenCombo(ComboKind::Spatial),
         );
     }
 
-    /// The open device list: a dark popup under its picker with the OS
-    /// default and the devices, the current one marked, scrolling when there
-    /// are many.
-    pub(super) fn draw_dropdown(&self, out: &mut Out<'_>, view: &View) {
-        let Some(dd) = self.dropdown else { return };
-        let anchor = if dd.input {
-            self.drop_anchor_in
-        } else {
-            self.drop_anchor_out
-        };
-        let Some([ax, ay, aw, _]) = anchor else {
+    /// The list under the open combobox, filled for its kind.
+    pub(super) fn draw_combo(&self, out: &mut Out<'_>, view: &View) {
+        let Some(combo) = self.combo else { return };
+        let Some(anchor) = out
+            .widgets
+            .iter()
+            .rev()
+            .find(|w| w.action == Action::OpenCombo(combo.kind))
+            .map(|w| w.rect)
+        else {
             return;
         };
-        let mut entries: Vec<Option<String>> = vec![None];
-        entries.extend(
-            (if dd.input {
-                &view.devices.0
-            } else {
-                &view.devices.1
-            })
-            .iter()
-            .cloned()
-            .map(Some),
-        );
-        let current = if dd.input {
-            view.settings.input_device.as_deref()
-        } else {
-            view.settings.output_device.as_deref()
-        };
-        const VISIBLE: usize = 6;
-        let scroll = dd.scroll.min(entries.len().saturating_sub(VISIBLE));
-        let rows = entries.len().min(VISIBLE);
-        let h = rows as f32 * 14.0 + 2.0;
-        let (x, y, w) = (ax, ay + 14.0, aw);
-        out.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xFF10_1014);
-        out.fill([x, y, w, h], 0xF01E_1E22);
-        for (i, name) in entries.iter().skip(scroll).take(VISIBLE).enumerate() {
-            let ry = y + 1.0 + i as f32 * 14.0;
-            let row = [x, ry, w - 10.0, 14.0];
-            let label = name
-                .clone()
-                .unwrap_or_else(|| strings().default_device.to_owned());
-            let is_current = match name {
-                None => current.is_none(),
-                Some(n) => current == Some(n.as_str()),
-            };
-            if inside(row, out.mouse) {
-                out.fill(row, 0xFF3E_3E46);
+        match combo.kind {
+            ComboKind::InputDevice | ComboKind::OutputDevice => {
+                let input = combo.kind == ComboKind::InputDevice;
+                let devices = if input {
+                    &view.devices.0
+                } else {
+                    &view.devices.1
+                };
+                let mut entries = vec![strings().default_device.to_owned()];
+                entries.extend(devices.iter().cloned());
+                let current = if input {
+                    view.settings.input_device.as_deref()
+                } else {
+                    view.settings.output_device.as_deref()
+                };
+                let current = match current {
+                    None => Some(0),
+                    Some(name) => devices
+                        .iter()
+                        .position(|device| device == name)
+                        .map(|i| i + 1),
+                };
+                let names = devices.clone();
+                out.combo_popup(
+                    anchor,
+                    &entries,
+                    current,
+                    combo.scroll,
+                    |index| Action::PickDevice {
+                        input,
+                        name: (index > 0).then(|| names[index - 1].clone()),
+                    },
+                    Action::ScrollCombo,
+                );
             }
-            if is_current {
-                out.fill([x, ry, 2.0, 14.0], 0xFF4A_B64E);
+            ComboKind::Activation => {
+                let entries = vec![strings().threshold.to_owned(), strings().speech.to_owned()];
+                let current = Some(match view.settings.activation {
+                    Activation::Threshold => 0,
+                    Activation::Speech => 1,
+                });
+                out.combo_popup(
+                    anchor,
+                    &entries,
+                    current,
+                    combo.scroll,
+                    |index| match index {
+                        0 => Action::PickActivation(Activation::Threshold),
+                        _ => Action::PickActivation(Activation::Speech),
+                    },
+                    Action::ScrollCombo,
+                );
             }
-            out.text_sh(&out.fit(&label, w - 22.0), [x + 4.0, ry + 3.0], 0xFFFFFFFF);
-            out.widgets.push(Widget {
-                rect: row,
-                action: Action::PickDevice {
-                    input: dd.input,
-                    name: name.clone(),
-                },
-            });
-        }
-        if entries.len() > VISIBLE {
-            out.drop_arrow(x + w - 10.0, y + 1.0, "\u{25B2}", Action::DropScroll(-1));
-            out.drop_arrow(
-                x + w - 10.0,
-                y + h - 10.0,
-                "\u{25BC}",
-                Action::DropScroll(1),
-            );
+            ComboKind::Spatial => {
+                let entries = vec![
+                    strings().kind_normal.to_owned(),
+                    strings().reduced.to_owned(),
+                    strings().off.to_owned(),
+                ];
+                let current = Some(match view.settings.spatial_mode {
+                    SpatialMode::Normal => 0,
+                    SpatialMode::Reduced => 1,
+                    SpatialMode::Disabled => 2,
+                });
+                out.combo_popup(
+                    anchor,
+                    &entries,
+                    current,
+                    combo.scroll,
+                    |index| match index {
+                        0 => Action::PickSpatial(SpatialMode::Normal),
+                        1 => Action::PickSpatial(SpatialMode::Reduced),
+                        _ => Action::PickSpatial(SpatialMode::Disabled),
+                    },
+                    Action::ScrollCombo,
+                );
+            }
+            ComboKind::GroupKind => {
+                let entries = vec![
+                    strings().kind_normal.to_owned(),
+                    strings().kind_open.to_owned(),
+                    strings().kind_isolated.to_owned(),
+                ];
+                out.combo_popup(
+                    anchor,
+                    &entries,
+                    Some(self.kind.rem_euclid(3) as usize),
+                    combo.scroll,
+                    |index| Action::PickGroupKind(index as i16),
+                    Action::ScrollCombo,
+                );
+            }
         }
     }
 }

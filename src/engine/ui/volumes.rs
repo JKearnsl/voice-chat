@@ -70,20 +70,18 @@ impl Menu {
                     }
                     out.fill(
                         [
-                            x + 7.0 + indent + (pixel / 16) as f32 * 0.75,
-                            ry + 3.0 + (pixel % 16) as f32 * 0.75,
-                            0.75,
-                            0.75,
+                            x + 5.0 + indent + (pixel / 16) as f32,
+                            ry + 1.0 + (pixel % 16) as f32,
+                            1.0,
+                            1.0,
                         ],
                         *colour,
                     );
                 }
             } else {
-                out.sprite(
-                    IC_PLAYER_VOLUME,
-                    [0.0, 0.0, 16.0, 16.0],
-                    [x + 7.0 + indent, ry + 3.0, 12.0, 12.0],
-                );
+                let dst = [x + 5.0 + indent, ry + 1.0, 16.0, 16.0];
+                out.sprite(IC_PLAYER_VOLUME, [0.0, 0.0, 16.0, 16.0], dst);
+                out.player_head(source.skin.as_deref(), dst);
             }
             if inside(row, out.mouse)
                 && let Some(description) = &source.description

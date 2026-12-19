@@ -1,6 +1,7 @@
 fn voicechat_tick(game: &mut crate::game::Game<'_>) {
     use voice_chat::engine as vc;
     crate::game::remote::voicechat_audio::ensure_installed();
+    crate::game::remote::voicechat_audio::refresh_player_skins(game);
     let Some(r) = game.remote.as_ref() else {
         return;
     };
@@ -44,7 +45,7 @@ fn voicechat_tick(game: &mut crate::game::Game<'_>) {
     for command in done.commands {
         crate::game::remote::voicechat_audio::send_command(game, &command);
     }
-    for line in done.chat {
-        game.native_chat(&line);
+    for notice in done.chat {
+        crate::game::remote::voicechat_audio::notice(game, &notice);
     }
 }

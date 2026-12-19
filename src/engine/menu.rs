@@ -1,6 +1,6 @@
 use super::hud::{GREEN, GREY, RED, YELLOW};
 use super::voice::Voice;
-use super::{Activation, SpatialMode, ui, voice};
+use super::{ChatNotice, ui, voice};
 use crate::audio::{self, testing};
 use crate::i18n::{fmt, strings};
 use crate::net::{IDLE_LEVEL_DB, Status};
@@ -80,6 +80,7 @@ impl Voice {
                 name,
                 description: None,
                 icon: None,
+                skin: self.skins.get(&uuid).cloned(),
                 indented: false,
                 volume: self
                     .settings
@@ -139,6 +140,7 @@ impl Voice {
                         name: category.name.clone(),
                         description: category.description.clone(),
                         icon: category.icon.clone(),
+                        skin: None,
                         indented,
                         volume: self
                             .settings
@@ -184,9 +186,13 @@ impl Voice {
                                 && player.group != session.group
                                 && valid_player_name(&player.name)
                         })
-                        .map(|player| (player.uuid, player.name.clone()))
+                        .map(|player| ui::InviteRow {
+                            uuid: player.uuid,
+                            name: player.name.clone(),
+                            skin: self.skins.get(&player.uuid).cloned(),
+                        })
                         .collect();
-                    players.sort_by_cached_key(|(_, name)| name.to_lowercase());
+                    players.sort_by_cached_key(|player| player.name.to_lowercase());
                     players
                 })
                 .unwrap_or_default()
@@ -316,24 +322,15 @@ impl Voice {
                 self.settings.packet_buffering = !self.settings.packet_buffering;
                 self.save();
             }
-            A::CycleSpatial => {
-                self.settings.spatial_mode = match self.settings.spatial_mode {
-                    SpatialMode::Normal => SpatialMode::Reduced,
-                    SpatialMode::Reduced => SpatialMode::Disabled,
-                    SpatialMode::Disabled => SpatialMode::Normal,
-                };
+            A::PickSpatial(mode) => {
+                self.settings.spatial_mode = mode;
                 self.save();
             }
-            A::CycleActivation => {
-                self.settings.activation = match self.settings.activation {
-                    Activation::Threshold => Activation::Speech,
-                    Activation::Speech => Activation::Threshold,
-                };
+            A::PickActivation(activation) => {
+                self.settings.activation = activation;
                 self.save();
             }
             A::PickDevice { input, name } => {
-                // The dropdown hands back the picked device (None = the OS
-                // default); re-open the streams on the new choice.
                 if input {
                     self.settings.input_device = name;
                 } else {
@@ -469,7 +466,9 @@ pub fn menu_draw(
         .and_then(|recording| recording.take_error());
     if let Some(error) = recording_error {
         *v.shared.recording.lock().unwrap() = None;
-        v.menu.say(fmt(strings().recording_failed, &[&error]), true);
+        let message = fmt(strings().recording_failed, &[&error]);
+        v.chat.push(ChatNotice::plain(message.clone()));
+        v.menu.say(message, true);
     }
     if v.menu.screen == ui::Screen::Settings
         && (v.device_list.is_none()

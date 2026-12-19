@@ -73,23 +73,11 @@ fn voicechat_hud(
             let w = name_w + 24.0;
             let (x, y) = corners.place(Corner::TopLeft, w, 16.0);
             game.native_fill(batch, [x, y, w, 16.0], 0x7000_0000);
-            let own = game
-                .remote
-                .as_ref()
-                .is_some_and(|r| r.profile() == head.uuid);
-            let skin = if own {
-                game.player_model.as_ref().and_then(|m| m.skin.clone())
-            } else {
-                tab_skins.remove(&head.uuid).or_else(|| {
-                    game.remote
-                        .as_ref()
-                        .and_then(|r| r.player_entity(head.uuid))
-                        .and_then(|id| game.mobs.iter().find(|m| m.id == id))
-                        .and_then(|m| m.skin.clone())
-                })
-            }
-            .unwrap_or_else(|| horizon_client::tab_list::default_skin(head.uuid).to_owned());
-            let skin = game.face_skin(head.uuid, &skin);
+            let skin = crate::game::remote::voicechat_audio::face_skin(
+                game,
+                head.uuid,
+                &mut tab_skins,
+            );
             draw_face(batch, &game.gui.atlas, &skin, x + 1.0, y + 1.0, 14.0);
             if !head.talking {
                 game.native_fill(batch, [x + 1.0, y + 1.0, 14.0, 14.0], 0x4000_0000);
@@ -101,8 +89,8 @@ fn voicechat_hud(
             };
             game.native_fill(batch, [x, y, 16.0, 1.0], frame);
             game.native_fill(batch, [x, y + 15.0, 16.0, 1.0], frame);
-            game.native_fill(batch, [x, y, 1.0, 16.0], frame);
-            game.native_fill(batch, [x + 15.0, y, 1.0, 16.0], frame);
+            game.native_fill(batch, [x, y + 1.0, 1.0, 14.0], frame);
+            game.native_fill(batch, [x + 15.0, y + 1.0, 1.0, 14.0], frame);
             if head.muted && mute_badge {
                 game.native_fill(batch, [x + 8.0, y + 8.0, 8.0, 8.0], 0xB010_1014);
                 game.native_sprite(

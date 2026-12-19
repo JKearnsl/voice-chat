@@ -107,6 +107,15 @@ impl Hooks for VoiceChat {
         }
     }
 
+    fn client_chat_received(
+        &self,
+        _: &mut dyn ClientHost,
+        event: &mut mod_api::ClientChatReceivedEvent<'_>,
+    ) -> Flow {
+        localize_server_chat(event.message);
+        Flow::Continue
+    }
+
     fn screen_render_post(
         &self,
         host: &dyn ClientHost,
@@ -138,7 +147,7 @@ impl Hooks for VoiceChat {
                     event.draw.text(&text, at, rgb | 0xFF00_0000, shadow);
                 }
                 vc::ui::Draw::Sprite { name, src, dst } => {
-                    event.draw.sprite(name, src, dst, None);
+                    event.draw.sprite(&name, src, dst, None);
                 }
             }
         }
@@ -227,5 +236,55 @@ impl Hooks for VoiceChat {
         }
         vc::menu_char(event.c);
         Flow::Cancel
+    }
+}
+
+pub(crate) fn localize_server_chat(text: &mut mod_api::text::Text) {
+    use mod_api::text::{TextContent, TextHover, TextObject};
+    match &mut text.content {
+        TextContent::Translatable {
+            key,
+            fallback,
+            arguments,
+        } => {
+            let template = vc::i18n::server_chat(key);
+            if let Some(template) = template {
+                *fallback = Some(template.to_owned());
+            }
+            for argument in arguments {
+                localize_server_chat(argument);
+            }
+        }
+        TextContent::Selector {
+            separator: Some(separator),
+            ..
+        }
+        | TextContent::Nbt {
+            separator: Some(separator),
+            ..
+        } => localize_server_chat(separator),
+        TextContent::Object(
+            TextObject::Player {
+                fallback: Some(fallback),
+                ..
+            }
+            | TextObject::Atlas {
+                fallback: Some(fallback),
+                ..
+            },
+        ) => localize_server_chat(fallback),
+        _ => {}
+    }
+    for child in &mut text.children {
+        localize_server_chat(child);
+    }
+    if let Some(TextHover::Text(hover)) = &mut text.style.hover {
+        localize_server_chat(hover);
+    }
+    if let Some(TextHover::Entity {
+        name: Some(name), ..
+    }) = &mut text.style.hover
+    {
+        localize_server_chat(name);
     }
 }

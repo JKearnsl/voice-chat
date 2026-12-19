@@ -332,7 +332,14 @@ fn group_invites_list_only_eligible_players_and_send_the_svc_command() {
     voice().menu.screen = ui::Screen::Invite;
     let view = voice().view(Vec::new());
     assert!(view.can_invite);
-    assert_eq!(view.invite_players, vec![(0xA, "Alex".into())]);
+    assert_eq!(
+        view.invite_players,
+        vec![ui::InviteRow {
+            uuid: 0xA,
+            name: "Alex".into(),
+            skin: None,
+        }]
+    );
     voice().menu_action(ui::Action::Invite(0xA));
     let done = tick(Some(world("invites.example.net")), &none);
     assert_eq!(done.commands, vec!["voicechat invite Alex"]);
@@ -670,12 +677,12 @@ fn noise_and_speech_settings_reach_the_microphone_controls() {
     {
         let mut v = voice();
         v.menu_action(ui::Action::ToggleNoise);
-        v.menu_action(ui::Action::CycleActivation);
+        v.menu_action(ui::Action::PickActivation(Activation::Speech));
         v.menu_action(ui::Action::ToggleAutoGain);
         v.menu_action(ui::Action::Gain(25));
         v.menu_action(ui::Action::OutputBuffer(2));
         v.menu_action(ui::Action::TogglePacketBuffering);
-        v.menu_action(ui::Action::CycleSpatial);
+        v.menu_action(ui::Action::PickSpatial(SpatialMode::Reduced));
     }
     assert!(voice().settings.noise_suppression);
     assert!(voice().settings.auto_gain);
@@ -698,12 +705,11 @@ fn noise_and_speech_settings_reach_the_microphone_controls() {
 
     let mut v = voice();
     v.menu_action(ui::Action::ToggleNoise);
-    v.menu_action(ui::Action::CycleActivation);
+    v.menu_action(ui::Action::PickActivation(Activation::Threshold));
     v.menu_action(ui::Action::ToggleAutoGain);
     v.menu_action(ui::Action::OutputBuffer(-2));
     v.menu_action(ui::Action::TogglePacketBuffering);
-    v.menu_action(ui::Action::CycleSpatial);
-    v.menu_action(ui::Action::CycleSpatial);
+    v.menu_action(ui::Action::PickSpatial(SpatialMode::Normal));
     drop(v);
     take_store();
 }
@@ -1146,4 +1152,62 @@ fn disabling_voice_chat_closes_audio_for_every_control() {
     tick(None, &none);
     assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 0);
     take_store();
+}
+
+#[test]
+fn server_voicechat_chat_gets_localised_fallbacks() {
+    use mod_api::text::{Text, TextContent, TextHover};
+    crate::i18n::set_language("ru_ru");
+    let mut invited = Text::translate(
+        "message.voicechat.invite_successful",
+        vec![Text::literal("Alex")],
+    );
+    crate::localize_server_chat(&mut invited);
+    assert_eq!(invited.plain(), "Успешно пригласили Alex");
+
+    let mut accept = Text::translate("message.voicechat.accept_invite", vec![]);
+    let mut hover = mod_api::text::TextStyle::default();
+    hover.hover = Some(TextHover::Text(Box::new(Text::translate(
+        "message.voicechat.accept_invite.hover",
+        vec![],
+    ))));
+    accept.style = hover;
+    let mut invite = Text::translate(
+        "message.voicechat.invite",
+        vec![Text::literal("Alex"), Text::literal("Builders"), accept],
+    );
+    crate::localize_server_chat(&mut invite);
+    assert_eq!(
+        invite.plain(),
+        "Alex пригласил вас в группу Builders. ПРИНЯТЬ"
+    );
+    let TextContent::Translatable { arguments, .. } = &invite.content else {
+        panic!("expected an invitation translation");
+    };
+    let TextHover::Text(tip) = arguments[2].style.hover.as_ref().unwrap() else {
+        panic!("expected a hover tooltip");
+    };
+    assert_eq!(tip.plain(), "Нажмите, чтобы принять приглашение");
+
+    let mut unknown = Text::translate("message.voicechat.unknown", vec![]);
+    crate::localize_server_chat(&mut unknown);
+    assert!(matches!(
+        unknown.content,
+        TextContent::Translatable { fallback: None, .. }
+    ));
+}
+
+#[test]
+fn recording_notices_keep_the_saved_path_as_a_link() {
+    crate::i18n::set_language("ru_ru");
+    let notice =
+        crate::engine::ChatNotice::linked(crate::i18n::strings().recording_saved, "/tmp/rec");
+    assert_eq!(notice.before, "Запись сохранена: ");
+    assert_eq!(notice.link.as_deref(), Some("/tmp/rec"));
+    assert!(notice.after.is_empty());
+    let started =
+        crate::engine::ChatNotice::linked(crate::i18n::strings().recording_started, "/tmp/rec");
+    assert_eq!(started.before, "Запись начата: ");
+    assert_eq!(started.link.as_deref(), Some("/tmp/rec"));
+    assert_eq!(crate::engine::ChatNotice::plain("plain").before, "plain");
 }

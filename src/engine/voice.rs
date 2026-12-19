@@ -5,9 +5,36 @@ use crate::i18n::{self, fmt, strings};
 use crate::mix::Mixer;
 use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status};
 use crate::proto::{self, Group, PlayerState, Secret};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatNotice {
+    pub before: String,
+    pub link: Option<String>,
+    pub after: String,
+}
+
+impl ChatNotice {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            before: text.into(),
+            link: None,
+            after: String::new(),
+        }
+    }
+
+    pub fn linked(template: &str, path: &str) -> Self {
+        let (before, after) = template.split_once("{}").unwrap_or((template, ""));
+        Self {
+            before: before.to_owned(),
+            link: Some(path.to_owned()),
+            after: after.to_owned(),
+        }
+    }
+}
 
 pub(super) struct Voice {
     pub(super) settings: Settings,
@@ -18,7 +45,7 @@ pub(super) struct Voice {
     pub(super) commands: Vec<String>,
     /// Settings to write back, and chat lines for the player.
     pub(super) store: Vec<(String, String)>,
-    pub(super) chat: Vec<String>,
+    pub(super) chat: Vec<ChatNotice>,
     pub(super) shared: Arc<Shared>,
     pub(super) mixer: Arc<Mutex<Mixer>>,
     pub(super) mic: Arc<MicQueue>,
@@ -30,6 +57,7 @@ pub(super) struct Voice {
     pub(super) device_list: Option<(Vec<String>, Vec<String>)>,
     pub(super) devices_scanned: Option<Instant>,
     pub(super) volume_order: Option<Vec<ui::VolumeKey>>,
+    pub(super) skins: HashMap<u128, String>,
     pub(super) mic_test: Option<testing::MicTest>,
     pub(super) speaker_test: Option<Instant>,
 }
@@ -54,11 +82,30 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             device_list: None,
             devices_scanned: None,
             volume_order: None,
+            skins: HashMap::new(),
             mic_test: None,
             speaker_test: None,
         })
     });
     VOICE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn player_uuids() -> Vec<u128> {
+    let v = voice();
+    let Some(session) = v.session.as_ref() else {
+        return Vec::new();
+    };
+    let mut uuids: Vec<_> = session.states.keys().copied().collect();
+    if let Some(secret) = &session.secret
+        && !uuids.contains(&secret.player)
+    {
+        uuids.push(secret.player);
+    }
+    uuids
+}
+
+pub fn set_player_skins(skins: HashMap<u128, String>) {
+    voice().skins = skins;
 }
 
 static SOUND_CARD: AtomicBool = AtomicBool::new(true);
@@ -141,11 +188,11 @@ impl Voice {
     pub(super) fn toggle_recording(&mut self) {
         let active = self.shared.recording.lock().unwrap().take();
         if let Some(recording) = active {
-            let message = fmt(
-                strings().recording_saved,
-                &[&recording.path().display().to_string()],
-            );
+            let path = recording.path().display().to_string();
+            let message = fmt(strings().recording_saved, &[&path]);
             drop(recording);
+            self.chat
+                .push(ChatNotice::linked(strings().recording_saved, &path));
             self.menu.say(message, false);
             return;
         }
@@ -157,15 +204,25 @@ impl Voice {
                 && *self.shared.status.lock().unwrap() == Status::Connected
         });
         if !connected {
-            self.menu
-                .say(strings().recording_unavailable.to_owned(), true);
+            let message = strings().recording_unavailable.to_owned();
+            self.chat.push(ChatNotice::plain(message.clone()));
+            self.menu.say(message, true);
             return;
         }
         match crate::engine::recording::Recording::start() {
-            Ok(recording) => *self.shared.recording.lock().unwrap() = Some(Arc::new(recording)),
-            Err(error) => self
-                .menu
-                .say(fmt(strings().recording_failed, &[&error]), true),
+            Ok(recording) => {
+                let path = recording.path().display().to_string();
+                *self.shared.recording.lock().unwrap() = Some(Arc::new(recording));
+                self.chat
+                    .push(ChatNotice::linked(strings().recording_started, &path));
+                self.menu
+                    .say(fmt(strings().recording_started, &[&path]), false);
+            }
+            Err(error) => {
+                let message = fmt(strings().recording_failed, &[&error]);
+                self.chat.push(ChatNotice::plain(message.clone()));
+                self.menu.say(message, true);
+            }
         }
     }
 
@@ -312,8 +369,9 @@ impl Voice {
 
     fn on_secret(&mut self, data: &[u8]) {
         let Ok(secret) = Secret::parse(data) else {
-            self.chat
-                .push("Voice chat: the server sent a secret this version can't read".into());
+            self.chat.push(ChatNotice::plain(
+                "Voice chat: the server sent a secret this version can't read",
+            ));
             return;
         };
         if !secret.allow_recording {
@@ -347,7 +405,8 @@ impl Voice {
         ) {
             Ok(conn) => Some(conn),
             Err(e) => {
-                self.chat.push(format!("Voice chat can't start: {e}"));
+                self.chat
+                    .push(ChatNotice::plain(format!("Voice chat can't start: {e}")));
                 None
             }
         };
@@ -514,7 +573,7 @@ pub struct Tick {
     pub payloads: Vec<(String, Vec<u8>)>,
     pub commands: Vec<String>,
     pub store: Vec<(String, String)>,
-    pub chat: Vec<String>,
+    pub chat: Vec<ChatNotice>,
 }
 
 /// A custom payload from the server: true when it was the voice chat's.

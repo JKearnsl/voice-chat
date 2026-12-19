@@ -105,8 +105,19 @@ impl Out<'_> {
     pub(super) fn width(&self, text: &str) -> f32 {
         (self.measure)(text)
     }
-    pub(super) fn sprite(&mut self, name: &'static str, src: [f32; 4], dst: [f32; 4]) {
-        self.draws.push(Draw::Sprite { name, src, dst });
+    pub(super) fn sprite(&mut self, name: impl Into<String>, src: [f32; 4], dst: [f32; 4]) {
+        self.draws.push(Draw::Sprite {
+            name: name.into(),
+            src,
+            dst,
+        });
+    }
+    /// A player's face from the game's skin atlas; the fallback icon stays
+    /// visible when the sprite is not in the atlas yet.
+    pub(super) fn player_head(&mut self, skin: Option<&str>, dst: [f32; 4]) {
+        let Some(skin) = skin else { return };
+        self.sprite(skin, [8.0, 8.0, 8.0, 8.0], dst);
+        self.sprite(skin, [40.0, 8.0, 8.0, 8.0], dst);
     }
     /// Nine-slice `name` into `dst`: corners stay 1:1, edges and centre
     /// stretch, so a panel keeps its bevel and rivets at any size.
@@ -341,6 +352,38 @@ impl Out<'_> {
         );
         w
     }
+    /// A closed combobox face: bevelled button with the current value and a chevron.
+    pub(super) fn combobox(&mut self, rect: [f32; 4], value: &str, action: Action) {
+        let [x, y, w, h] = rect;
+        let hover = inside(rect, self.mouse);
+        self.fill(rect, BTN_OUT);
+        self.fill(
+            [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
+            if hover { BTN_FACE_HOVER } else { BTN_FACE },
+        );
+        self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], BTN_TOP);
+        self.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], BTN_BOT);
+        let label = self.fit(value, w - 16.0);
+        self.text_sh(&label, [x + 3.0, y + (h - 8.0) / 2.0], BTN_INK);
+        self.text_sh("\u{25BC}", [x + w - 10.0, y + (h - 8.0) / 2.0], BTN_INK);
+        self.widgets.push(Widget { rect, action });
+    }
+
+    /// `label  [current value ▾]` with the label fitted into its column.
+    pub(super) fn combobox_row(
+        &mut self,
+        rect: [f32; 4],
+        label_w: f32,
+        label: &str,
+        value: &str,
+        action: Action,
+    ) {
+        let [x, y, w, h] = rect;
+        let label = self.fit(label, label_w - 4.0);
+        self.text(&label, [x, y + 3.0], INK);
+        self.combobox([x + label_w, y, w - label_w, h], value, action);
+    }
+
     /// `label  [current device ▾]` – the face opens the device list below it.
     pub(super) fn device_picker(
         &mut self,
@@ -351,21 +394,55 @@ impl Out<'_> {
         name: &str,
         open: Action,
     ) {
-        self.text(label, [x, y + 3.0], INK);
-        let nx = x + 88.0;
-        let nw = w - 88.0;
-        let rect = [nx, y, nw, 14.0];
-        let hover = inside(rect, self.mouse);
-        self.fill(rect, BTN_OUT);
-        self.fill(
-            [nx + 1.0, y + 1.0, nw - 2.0, 12.0],
-            if hover { BTN_FACE_HOVER } else { BTN_FACE },
-        );
-        self.fill([nx + 1.0, y + 1.0, nw - 2.0, 1.0], BTN_TOP);
-        self.fill([nx + 1.0, y + 12.0, nw - 2.0, 1.0], BTN_BOT);
-        self.text_sh(&self.fit(name, nw - 16.0), [nx + 3.0, y + 3.0], BTN_INK);
-        self.text_sh("\u{25BC}", [nx + nw - 10.0, y + 3.0], BTN_INK);
-        self.widgets.push(Widget { rect, action: open });
+        self.combobox_row([x, y, w, 14.0], 88.0, label, name, open);
+    }
+
+    /// The open combobox list under its face. `current` and `pick` use the
+    /// entry indices; scrolling is clamped to the visible window.
+    pub(super) fn combo_popup(
+        &mut self,
+        anchor: [f32; 4],
+        entries: &[String],
+        current: Option<usize>,
+        scroll: usize,
+        pick: impl Fn(usize) -> Action,
+        scroll_action: impl Fn(i32) -> Action,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        const ROW: f32 = 14.0;
+        const VISIBLE: usize = 6;
+        let [ax, ay, aw, ah] = anchor;
+        let visible = entries.len().min(VISIBLE);
+        let scroll = scroll.min(entries.len().saturating_sub(visible));
+        let h = visible as f32 * ROW + 2.0;
+        let (x, y, w) = (ax, ay + ah, aw);
+        self.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xFF10_1014);
+        self.fill([x, y, w, h], 0xF01E_1E22);
+        let scroller = entries.len() > visible;
+        let row_w = if scroller { w - 10.0 } else { w };
+        for (offset, label) in entries.iter().skip(scroll).take(visible).enumerate() {
+            let index = scroll + offset;
+            let ry = y + 1.0 + offset as f32 * ROW;
+            let row = [x, ry, row_w, ROW];
+            if inside(row, self.mouse) {
+                self.fill(row, 0xFF3E_3E46);
+            }
+            if current == Some(index) {
+                self.fill([x, ry, 2.0, ROW], 0xFF4A_B64E);
+            }
+            let label = self.fit(label, row_w - 10.0);
+            self.text_sh(&label, [x + 5.0, ry + 3.0], 0xFFFF_FFFF);
+            self.widgets.push(Widget {
+                rect: row,
+                action: pick(index),
+            });
+        }
+        if scroller {
+            self.drop_arrow(x + w - 10.0, y + 1.0, "\u{25B2}", scroll_action(-1));
+            self.drop_arrow(x + w - 10.0, y + h - 10.0, "\u{25BC}", scroll_action(1));
+        }
     }
     pub(super) fn toggle(&mut self, rect: [f32; 4], label: &str, value: &str, action: Action) {
         let [x, y, w, h] = rect;

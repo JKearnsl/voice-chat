@@ -103,9 +103,28 @@ pub struct Strings {
     pub record: &'static str,
     pub recording: &'static str,
     pub recording_failed: &'static str,
+    pub recording_open: &'static str,
     pub recording_saved: &'static str,
+    pub recording_started: &'static str,
     pub recording_unavailable: &'static str,
     pub search_audio_sources: &'static str,
+    pub server_accept_invite: &'static str,
+    pub server_accept_invite_hover: &'static str,
+    pub server_client_not_connected: &'static str,
+    pub server_group_does_not_exist: &'static str,
+    pub server_group_name_not_unique: &'static str,
+    pub server_groups_disabled: &'static str,
+    pub server_incompatible_version: &'static str,
+    pub server_invite: &'static str,
+    pub server_invite_successful: &'static str,
+    pub server_join_successful: &'static str,
+    pub server_leave_successful: &'static str,
+    pub server_no_group_permission: &'static str,
+    pub server_not_in_group: &'static str,
+    pub server_player_no_voicechat: &'static str,
+    pub server_recording_disabled: &'static str,
+    pub server_voice_chat_unavailable: &'static str,
+    pub server_wrong_password: &'static str,
     pub settings: &'static str,
     pub speakers: &'static str,
     pub speech: &'static str,
@@ -115,13 +134,13 @@ pub struct Strings {
     pub status_on_screen: &'static str,
     pub stop: &'static str,
     pub talking: &'static str,
+    pub threshold: &'static str,
     pub tip_mic_off: &'static str,
     pub tip_mic_on: &'static str,
     pub tip_mode_ptt: &'static str,
     pub tip_mode_voice: &'static str,
     pub tip_voice_off: &'static str,
     pub tip_voice_on: &'static str,
-    pub type_label: &'static str,
     pub type_name_first: &'static str,
     pub type_password_first: &'static str,
     pub voice_activation: &'static str,
@@ -185,6 +204,31 @@ pub fn game_translation(key: &str) -> Option<String> {
         _ => return None,
     };
     Some(text.to_owned())
+}
+
+/// A server-sent Simple Voice Chat chat template in the current language.
+pub fn server_chat(key: &str) -> Option<&'static str> {
+    let strings = strings();
+    Some(match key {
+        "message.voicechat.accept_invite" => strings.server_accept_invite,
+        "message.voicechat.accept_invite.hover" => strings.server_accept_invite_hover,
+        "message.voicechat.client_not_connected" => strings.server_client_not_connected,
+        "message.voicechat.group_does_not_exist" => strings.server_group_does_not_exist,
+        "message.voicechat.group_name_not_unique" => strings.server_group_name_not_unique,
+        "message.voicechat.groups_disabled" => strings.server_groups_disabled,
+        "message.voicechat.incompatible_version" => strings.server_incompatible_version,
+        "message.voicechat.invite" => strings.server_invite,
+        "message.voicechat.invite_successful" => strings.server_invite_successful,
+        "message.voicechat.join_successful" => strings.server_join_successful,
+        "message.voicechat.leave_successful" => strings.server_leave_successful,
+        "message.voicechat.no_group_permission" => strings.server_no_group_permission,
+        "message.voicechat.not_in_group" => strings.server_not_in_group,
+        "message.voicechat.player_no_voicechat" => strings.server_player_no_voicechat,
+        "message.voicechat.recording_disabled" => strings.server_recording_disabled,
+        "message.voicechat.voice_chat_unavailable" => strings.server_voice_chat_unavailable,
+        "message.voicechat.wrong_password" => strings.server_wrong_password,
+        _ => return None,
+    })
 }
 
 pub fn fmt<S: AsRef<str>>(template: &str, args: &[S]) -> String {

@@ -33,8 +33,8 @@ pub use settings::{Protocol, Settings};
 use voice::compat_key;
 use voice::voice;
 pub use voice::{
-    Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,
-    settings_click, take_store, tick, use_sound_card,
+    ChatNotice, Tick, key, load, mic_queue, mixer, payload, player_uuids, reload, set_language,
+    set_player_skins, settings_buttons, settings_click, take_store, tick, use_sound_card,
 };
 
 #[cfg(test)]

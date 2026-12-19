@@ -3,8 +3,8 @@
 //! resource pack). It lays itself out from a [`View`] of the voice chat each
 //! frame and keeps only what is typed and focused. Every label is localised
 //! through [`crate::i18n`].
-use crate::Settings;
 use crate::i18n::strings;
+use crate::{Activation, Settings, SpatialMode};
 
 mod groups;
 mod main;
@@ -26,7 +26,7 @@ pub enum Draw {
     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
     /// `name`, stretched into `dst` (GUI pixels). Maps to `native_sprite`.
     Sprite {
-        name: &'static str,
+        name: String,
         src: [f32; 4],
         dst: [f32; 4],
     },
@@ -60,29 +60,25 @@ pub enum Action {
     ToggleRecording,
     OutputBuffer(i32),
     TogglePacketBuffering,
-    CycleSpatial,
-    CycleActivation,
+    OpenCombo(ComboKind),
+    ScrollCombo(i32),
+    PickActivation(Activation),
+    PickSpatial(SpatialMode),
+    PickGroupKind(i16),
     /// Pointer on the level meter; the fraction along its handle track
     /// (0.0 = quiet, 1.0 = loud).
     ThresholdAt(f32),
-    /// Open or close the input/output device list under its picker.
-    OpenDrop {
-        input: bool,
-    },
     /// Pick a device from the open list; `None` is the OS default.
     PickDevice {
         input: bool,
         name: Option<String>,
     },
-    /// Scroll the open device list.
-    DropScroll(i32),
     Join(u128),
     Invite(u128),
     JoinWithPassword,
     CancelJoin,
     Leave,
     Focus(Field),
-    Kind,
     Create,
     ShowCreate,
     CancelCreate,
@@ -101,11 +97,28 @@ pub enum Field {
     InviteSearch,
 }
 
-/// A device list open under a picker.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dropdown {
-    pub input: bool,
-    pub scroll: usize,
+/// Which list a combobox opens under its face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComboKind {
+    InputDevice,
+    OutputDevice,
+    Activation,
+    Spatial,
+    GroupKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ComboState {
+    kind: ComboKind,
+    scroll: usize,
+}
+
+/// A player the current group can invite.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InviteRow {
+    pub uuid: u128,
+    pub name: String,
+    pub skin: Option<String>,
 }
 
 /// A group as the menu lists it.
@@ -131,6 +144,7 @@ pub struct VolumeRow {
     pub name: String,
     pub description: Option<String>,
     pub icon: Option<Box<[u32; 256]>>,
+    pub skin: Option<String>,
     pub indented: bool,
     pub volume: u32,
     pub speaking: bool,
@@ -165,7 +179,7 @@ pub struct View {
     pub devices: (Vec<String>, Vec<String>),
     pub volume_sources: Vec<VolumeRow>,
     pub can_invite: bool,
-    pub invite_players: Vec<(u128, String)>,
+    pub invite_players: Vec<InviteRow>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -197,12 +211,7 @@ pub struct Menu {
     scroll: usize,
     threshold_drag: bool,
     volume_drag: Option<VolumeKey>,
-    /// The device list open under a picker, if any.
-    dropdown: Option<Dropdown>,
-    /// Where each device picker's face was drawn last frame, so the dropdown
-    /// knows where to hang.
-    drop_anchor_in: Option<[f32; 4]>,
-    drop_anchor_out: Option<[f32; 4]>,
+    combo: Option<ComboState>,
     /// The character of the key that opened the menu, typed with it.
     skip_char: Option<char>,
     widgets: Vec<Widget>,
@@ -225,7 +234,7 @@ impl Menu {
         self.join_password.clear();
         self.volume_search.clear();
         self.invite_search.clear();
-        self.dropdown = None;
+        self.combo = None;
         self.threshold_drag = false;
         self.volume_drag = None;
         self.skip_char = None;
@@ -349,8 +358,8 @@ impl Menu {
         self.skip_char = None;
         match key {
             "key.keyboard.escape" => {
-                if self.dropdown.is_some() {
-                    self.dropdown = None;
+                if self.combo.is_some() {
+                    self.combo = None;
                     return None;
                 }
                 if self.joining.is_some() {
@@ -412,6 +421,10 @@ impl Menu {
     }
 
     pub fn scroll_by(&mut self, steps: i32) {
+        if let Some(combo) = &mut self.combo {
+            combo.scroll = (combo.scroll as i32 - steps).max(0) as usize;
+            return;
+        }
         self.scroll = (self.scroll as i32 - steps).max(0) as usize;
     }
 
@@ -447,7 +460,7 @@ impl Menu {
 
     fn draw_sub(&mut self, out: &mut Out<'_>, view: &View, size: [f32; 2]) {
         let settings = self.screen == Screen::Settings;
-        let compact = settings && size[1] < 310.0;
+        let compact = settings && size[1] < 320.0;
         let narrow = matches!(
             self.screen,
             Screen::Settings | Screen::Volumes | Screen::Invite | Screen::Advanced
@@ -456,7 +469,7 @@ impl Menu {
             .min(if narrow { 320.0 } else { 340.0 })
             .max(if narrow { 220.0 } else { 240.0 });
         let h = if settings {
-            if compact { 240.0 } else { 293.0 }
+            if compact { 240.0 } else { 314.0 }
         } else if self.screen == Screen::Advanced {
             160.0
         } else {
@@ -497,15 +510,7 @@ impl Menu {
         out.fill([cx, y0 + 21.0, cw, 1.0], CARD_LIGHT);
         match self.screen {
             Screen::Settings => {
-                self.draw_controls(
-                    out,
-                    view,
-                    cx,
-                    y0 + if compact { 22.0 } else { 23.0 },
-                    cw,
-                    compact,
-                );
-                self.draw_dropdown(out, view);
+                self.draw_controls(out, view, cx, y0 + 22.0, cw, compact);
             }
             Screen::Groups => self.draw_groups(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
             Screen::Volumes => self.draw_volumes(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
@@ -513,16 +518,15 @@ impl Menu {
             Screen::Advanced => self.draw_advanced(out, view, cx, y0 + 24.0, cw),
             Screen::Main => {}
         }
+        self.draw_combo(out, view);
     }
 
     /// What a click on the menu's own parts does; the rest is the voice
     /// chat's to do (returned).
     pub fn act(&mut self, action: Action) -> Option<Action> {
-        // Anything but the device list's own parts closes an open list.
-        if self.dropdown.is_some()
-            && !matches!(action, Action::OpenDrop { .. } | Action::DropScroll(_))
+        if self.combo.is_some() && !matches!(action, Action::OpenCombo(_) | Action::ScrollCombo(_))
         {
-            self.dropdown = None;
+            self.combo = None;
         }
         match action {
             Action::Focus(f) => self.focus = Some(f),
@@ -538,7 +542,10 @@ impl Menu {
                 self.volume_drag = Some(VolumeKey::Category(id.clone()));
                 return Some(Action::CategoryVolume(id, volume));
             }
-            Action::Kind => self.kind = (self.kind + 1) % 3,
+            Action::PickGroupKind(kind) => {
+                self.kind = kind.rem_euclid(3);
+                self.combo = None;
+            }
             Action::ShowCreate => {
                 self.creating = true;
                 self.focus = Some(Field::Name);
@@ -550,16 +557,22 @@ impl Menu {
                 self.focus = None;
                 self.message = None;
             }
-            Action::OpenDrop { input } => {
-                self.dropdown = match self.dropdown {
-                    Some(dd) if dd.input == input => None,
-                    _ => Some(Dropdown { input, scroll: 0 }),
+            Action::OpenCombo(kind) => {
+                self.focus = None;
+                self.combo = match self.combo {
+                    Some(combo) if combo.kind == kind => None,
+                    _ => Some(ComboState { kind, scroll: 0 }),
                 };
             }
-            Action::DropScroll(d) => {
-                if let Some(dd) = &mut self.dropdown {
-                    dd.scroll = (dd.scroll as i64 + d as i64).max(0) as usize;
+            Action::ScrollCombo(d) => {
+                if let Some(combo) = &mut self.combo {
+                    combo.scroll = (combo.scroll as i64 + d as i64).max(0) as usize;
                 }
+            }
+            Action::PickActivation(_) | Action::PickSpatial(_) | Action::PickDevice { .. } => {
+                self.combo = None;
+                self.focus = None;
+                return Some(action);
             }
             Action::CancelJoin => {
                 self.joining = None;
@@ -572,7 +585,7 @@ impl Menu {
                 self.focus = None;
                 self.creating = false;
                 self.message = None;
-                self.dropdown = None;
+                self.combo = None;
                 self.scroll = 0;
             }
             Action::Back => {
@@ -582,7 +595,7 @@ impl Menu {
                     self.screen = Screen::Main;
                 }
                 self.focus = None;
-                self.dropdown = None;
+                self.combo = None;
             }
             Action::Close => self.close(),
             other => {
