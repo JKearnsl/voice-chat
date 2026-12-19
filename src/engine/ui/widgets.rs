@@ -339,16 +339,13 @@ impl Out<'_> {
         let w = (self.width(label) + 10.0).clamp(26.0, max_w);
         let x = right - w;
         self.fill([x, y - 2.0, w, 12.0], KEY_OUT);
-        self.fill(
-            [x + 1.0, y - 1.0, w - 2.0, 10.0],
-            if bound { KEY_BG } else { CARD_BG },
-        );
+        self.fill([x + 1.0, y - 1.0, w - 2.0, 10.0], KEY_BG);
         let label = self.fit(label, w - 6.0);
         let tw = self.width(&label);
         self.text(
             &label,
             [x + (w - tw) / 2.0, y],
-            if bound { INK } else { INK_FAINT },
+            if bound { INK } else { INK_SOFT },
         );
         w
     }

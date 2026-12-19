@@ -234,12 +234,12 @@ impl Menu {
                 out.fill(row, 0x303A_3A44);
             }
             out.fill([x + 1.0, ry + INVITE_ROW - 1.0, w - 2.0, 1.0], 0x20FF_FFFF);
-            let face = [x + 7.0, ry + 7.0, 16.0, 16.0];
+            let face = [x + 5.0, ry + 3.0, 24.0, 24.0];
             out.sprite(IC_PLAYER_VOLUME, [0.0, 0.0, 16.0, 16.0], face);
             out.player_head(player.skin.as_deref(), face);
             out.text_sh(
-                &out.fit(&player.name, w - 66.0),
-                [x + 29.0, ry + 11.0],
+                &out.fit(&player.name, w - 72.0),
+                [x + 33.0, ry + 11.0],
                 0xFFFF_FFFF,
             );
             out.widgets.push(Widget {

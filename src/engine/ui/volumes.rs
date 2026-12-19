@@ -70,8 +70,8 @@ impl Menu {
                     }
                     out.fill(
                         [
-                            x + 5.0 + indent + (pixel / 16) as f32,
-                            ry + 1.0 + (pixel % 16) as f32,
+                            x + 9.0 + indent + (pixel / 16) as f32,
+                            ry + 7.0 + (pixel % 16) as f32,
                             1.0,
                             1.0,
                         ],
@@ -79,7 +79,7 @@ impl Menu {
                     );
                 }
             } else {
-                let dst = [x + 5.0 + indent, ry + 1.0, 16.0, 16.0];
+                let dst = [x + 5.0 + indent, ry + 3.0, 24.0, 24.0];
                 out.sprite(IC_PLAYER_VOLUME, [0.0, 0.0, 16.0, 16.0], dst);
                 out.player_head(source.skin.as_deref(), dst);
             }
@@ -89,8 +89,8 @@ impl Menu {
                 out.tip = Some(description.clone());
             }
             out.text_sh(
-                &out.fit(&source.name, w - 75.0 - indent),
-                [x + 25.0 + indent, ry + 3.0],
+                &out.fit(&source.name, w - 76.0 - indent),
+                [x + 33.0 + indent, ry + 3.0],
                 if source.speaking { 0x55FF55 } else { 0xFFFFFF },
             );
             let value = format!("{}%", source.volume);
@@ -103,7 +103,7 @@ impl Menu {
             );
             let key = source.key();
             out.volume_slider(
-                [x + 25.0 + indent, ry + 17.0, w - 32.0 - indent, 14.0],
+                [x + 33.0 + indent, ry + 17.0, w - 40.0 - indent, 14.0],
                 key.clone(),
                 source.volume,
                 self.volume_drag.as_ref() == Some(&key),

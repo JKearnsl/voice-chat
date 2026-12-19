@@ -1,7 +1,7 @@
 use super::MicQueue;
-use super::processing::{MicProcessor, voice_activated};
+use super::processing::MicProcessor;
 use crate::mix::{Frame, Mixer};
-use crate::net::{Mode, Shared};
+use crate::net::Shared;
 use crate::opus::{FRAME, SAMPLE_RATE};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,32 +52,17 @@ impl MicTest {
                         processed.speech.unwrap_or_default().to_bits(),
                         Ordering::Relaxed,
                     );
-                    let can = !controls.muted && !controls.disabled;
-                    let talk = can
-                        && match controls.mode {
-                            Mode::PushToTalk => controls.ptt || controls.whisper,
-                            Mode::Voice => voice_activated(
-                                controls.activation,
-                                controls.threshold_db,
-                                processed.level_db,
-                                processed.speech,
-                            ),
-                        };
-                    if talk {
-                        test_mixer.lock().unwrap().push(
-                            MIC_CHANNEL,
-                            Frame {
-                                pcm: processed
-                                    .pcm
-                                    .iter()
-                                    .map(|sample| f32::from(*sample) / 32768.0)
-                                    .collect(),
-                                gain: [1.0, 1.0],
-                            },
-                        );
-                    } else {
-                        test_mixer.lock().unwrap().stop(MIC_CHANNEL);
-                    }
+                    test_mixer.lock().unwrap().push(
+                        MIC_CHANNEL,
+                        Frame {
+                            pcm: processed
+                                .pcm
+                                .iter()
+                                .map(|sample| f32::from(*sample) / 32768.0)
+                                .collect(),
+                            gain: [1.0, 1.0],
+                        },
+                    );
                 }
             })
             .map_err(|e| {
@@ -130,7 +115,7 @@ pub(crate) fn speaker_frames() -> Vec<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::Activation;
+    use crate::net::{Activation, Mode};
 
     #[test]
     fn microphone_test_has_an_independent_bounded_queue() {
@@ -149,9 +134,8 @@ mod tests {
         let shared = Arc::new(Shared::default());
         {
             let mut controls = shared.controls.lock().unwrap();
-            controls.mode = Mode::Voice;
+            controls.mode = Mode::PushToTalk;
             controls.activation = Activation::Threshold;
-            controls.threshold_db = -50.0;
         }
         let mic = Arc::new(MicQueue::default());
         let mixer = Arc::new(Mutex::new(Mixer::default()));
