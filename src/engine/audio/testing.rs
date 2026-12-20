@@ -81,10 +81,10 @@ impl MicTest {
 impl Drop for MicTest {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.mic.stop_test();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
-        self.mic.stop_test();
         self.mixer.lock().unwrap().stop(MIC_CHANNEL);
     }
 }

@@ -184,6 +184,8 @@ impl Channel {
     }
 }
 
+const MAX_CATEGORY_VOLUME: f32 = 4.0;
+
 fn source_volume(
     controls: &Controls,
     parents: &HashMap<String, Option<String>>,
@@ -208,7 +210,7 @@ fn source_volume(
                 .get(parent)
                 .copied()
                 .unwrap_or(1.0))
-        .min(2.0)
+        .min(MAX_CATEGORY_VOLUME)
     });
     controls.volume * effective
 }
@@ -329,6 +331,14 @@ fn play_with_buffer(
         ch.last = s.sequence;
     }
 
+    {
+        let recording = shared.recording.lock().unwrap().clone();
+        if let Some(recording) = recording {
+            for frame in &frames {
+                recording.source(s.channel, frame.clone());
+            }
+        }
+    }
     let (volume, listener, mode) = {
         let c = shared.controls.lock().unwrap();
         let parents = shared.category_parents.lock().unwrap();
@@ -347,7 +357,6 @@ fn play_with_buffer(
     };
     let Some(gain) = gain else { return };
     let gain = gain.map(|g| g * volume);
-    let recording = shared.recording.lock().unwrap().clone();
     let mut m = mixer.lock().unwrap();
     for f in frames {
         m.push(
@@ -357,9 +366,6 @@ fn play_with_buffer(
                 gain,
             },
         );
-        if let Some(recording) = &recording {
-            recording.source(s.channel, f, gain);
-        }
     }
     drop(m);
     if gain.iter().any(|g| *g > 0.0) {
@@ -437,6 +443,10 @@ fn mic_loop(
                     .mic_level
                     .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
                 shared.mic_speech.store(0, Ordering::Relaxed);
+                let recording = shared.recording.lock().unwrap().clone();
+                if let Some(recording) = recording {
+                    recording.microphone(&[0; FRAME]);
+                }
                 continue;
             }
             q.drain(..FRAME).collect()
@@ -456,6 +466,10 @@ fn mic_loop(
             processed.speech.unwrap_or_default().to_bits(),
             Ordering::Relaxed,
         );
+        let recording = shared.recording.lock().unwrap().clone();
+        if let Some(recording) = recording {
+            recording.microphone(&pcm);
+        }
 
         let can = connected.load(Ordering::Relaxed) && !c.muted && !c.disabled;
         let mut talk = can
@@ -470,9 +484,6 @@ fn mic_loop(
             talk = true;
         }
         if talk {
-            if let Some(recording) = shared.recording.lock().unwrap().clone() {
-                recording.microphone(&pcm);
-            }
             if let Ok(data) = encoder.encode(&pcm) {
                 send(&Out::Mic {
                     data,
@@ -599,7 +610,7 @@ mod tests {
         assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.25);
         assert_eq!(source_volume(&controls, &parents, 1, Some("loud")), 0.75);
         assert_eq!(source_volume(&controls, &parents, 1, Some("child")), 2.0);
-        assert_eq!(source_volume(&controls, &parents, 1, Some("capped")), 2.0);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("capped")), 4.0);
         assert_eq!(source_volume(&controls, &parents, 1, None), 0.25);
         controls.player_volumes.insert(1, 0.8);
         assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.8);

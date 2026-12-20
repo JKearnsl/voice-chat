@@ -47,16 +47,20 @@ impl MicQueue {
     pub(crate) fn stop_test(&self) {
         self.test_enabled.store(false, Ordering::Relaxed);
         self.test_samples.lock().unwrap().clear();
+        self.test_ready.notify_all();
     }
 
     pub(crate) fn test_frame(&self) -> Option<Vec<f32>> {
         let mut q = self.test_samples.lock().unwrap();
-        if q.len() < crate::opus::FRAME {
+        while q.len() < crate::opus::FRAME && self.test_enabled.load(Ordering::Relaxed) {
             q = self
                 .test_ready
                 .wait_timeout(q, Duration::from_millis(100))
                 .unwrap()
                 .0;
+        }
+        if !self.test_enabled.load(Ordering::Relaxed) {
+            return None;
         }
         (q.len() >= crate::opus::FRAME).then(|| q.drain(..crate::opus::FRAME).collect())
     }

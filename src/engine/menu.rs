@@ -1,6 +1,6 @@
 use super::hud::{GREEN, GREY, RED, YELLOW};
 use super::voice::Voice;
-use super::{ChatNotice, ui, voice};
+use super::{ui, voice};
 use crate::audio::{self, testing};
 use crate::i18n::{fmt, strings};
 use crate::net::{IDLE_LEVEL_DB, Status};
@@ -456,19 +456,6 @@ pub fn menu_draw(
         .is_some_and(|started| started.elapsed() >= testing::SPEAKER_DURATION)
     {
         v.speaker_test = None;
-    }
-    let recording_error = v
-        .shared
-        .recording
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|recording| recording.take_error());
-    if let Some(error) = recording_error {
-        *v.shared.recording.lock().unwrap() = None;
-        let message = fmt(strings().recording_failed, &[&error]);
-        v.chat.push(ChatNotice::plain(message.clone()));
-        v.menu.say(message, true);
     }
     if v.menu.screen == ui::Screen::Settings
         && (v.device_list.is_none()

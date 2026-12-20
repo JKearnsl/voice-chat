@@ -185,8 +185,28 @@ impl Voice {
         self.apply_controls();
     }
 
+    fn take_recording(&self) -> Option<Arc<crate::engine::recording::Recording>> {
+        self.shared.recording.lock().unwrap().take()
+    }
+
+    fn poll_recording(&mut self) {
+        let (error, recording) = {
+            let mut slot = self.shared.recording.lock().unwrap();
+            let error = slot.as_ref().and_then(|recording| recording.take_error());
+            let recording = error.is_some().then(|| slot.take()).flatten();
+            (error, recording)
+        };
+        let Some(error) = error else {
+            return;
+        };
+        drop(recording);
+        let message = fmt(strings().recording_failed, &[&error]);
+        self.chat.push(ChatNotice::plain(message.clone()));
+        self.menu.say(message, true);
+    }
+
     pub(super) fn toggle_recording(&mut self) {
-        let active = self.shared.recording.lock().unwrap().take();
+        let active = self.take_recording();
         if let Some(recording) = active {
             let path = recording.path().display().to_string();
             let message = fmt(strings().recording_saved, &[&path]);
@@ -348,7 +368,8 @@ impl Voice {
     }
 
     fn leave(&mut self) {
-        *self.shared.recording.lock().unwrap() = None;
+        let recording = self.take_recording();
+        drop(recording);
         self.stop_audio_tests();
         self.shared.connection.fetch_add(1, Ordering::Relaxed);
         self.session = None;
@@ -375,7 +396,8 @@ impl Voice {
             return;
         };
         if !secret.allow_recording {
-            *self.shared.recording.lock().unwrap() = None;
+            let recording = self.take_recording();
+            drop(recording);
         }
         let Some(redirect) = self.redirect else {
             return;
@@ -490,6 +512,7 @@ impl Voice {
     }
 
     fn tick(&mut self, world: World, get: &dyn Fn(&str) -> Option<String>) {
+        self.poll_recording();
         if !self.loaded {
             self.loaded = true;
             self.settings = Settings::load(get);
