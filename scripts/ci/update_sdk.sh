@@ -62,7 +62,7 @@ updated=false
 new=$old
 if [[ "$old" != "$pin" ]]; then
     python3 scripts/ci/resolve_sdk.py "$pin" --base "$old" >/dev/null
-    cargo horizon-mod update --horizon "$pin"
+    HTTPS_PROXY="${HORIZON_HTTPS_PROXY:-}" cargo horizon-mod update --horizon "$pin"
     new=$(read_pin)
     version=$(python3 scripts/bump_patch.py)
     updated=true
