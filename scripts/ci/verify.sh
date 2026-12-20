@@ -6,6 +6,8 @@ cd "$ROOT"
 
 trap 'rm -f src/opus-rs/Cargo.lock' EXIT
 python3 -m unittest discover -s scripts/ci -p 'test_*.py'
+export HTTPS_PROXY="${HORIZON_HTTPS_PROXY:-}"
+cargo horizon-mod check
 cargo fetch --locked
 cargo fmt --check
 cargo test --offline

@@ -23,12 +23,19 @@ if [[ -f "$marker" ]]; then
 fi
 
 if [[ ! -x "$CARGO_HOME/bin/cargo-horizon-mod" || "$current" != "$pin" ]]; then
+    # Build outside the cached directories: only the installed binary is reused.
+    tooling=$(mktemp -d)
+    trap 'rm -rf -- "${tooling:?}"' EXIT
     cargo install --force --locked --git https://github.com/horizon-rust/horizon --rev "$pin" \
-        --target-dir "$CARGO_HOME/horizon-tooling/$pin" cargo-horizon-mod
+        --target-dir "$tooling" cargo-horizon-mod
     printf '%s\n' "$pin" > "$marker"
 fi
+rm -rf -- "${CARGO_HOME:?}/git/checkouts"
 
 [[ -x "$CARGO_HOME/bin/cargo-horizon-mod" ]]
-cargo horizon-mod update --horizon "$project_pin"
-cargo horizon-mod check
+if [[ "$pin" == "$project_pin" ]]; then
+    export HTTPS_PROXY="${HORIZON_HTTPS_PROXY:-}"
+    cargo horizon-mod update --horizon "$project_pin"
+    cargo horizon-mod check
+fi
 printf 'cargo-horizon-mod pinned to %s\n' "$pin"

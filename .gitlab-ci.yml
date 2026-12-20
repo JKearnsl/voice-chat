@@ -26,7 +26,7 @@ default:
     key:
       files:
         - Cargo.lock
-      prefix: voice-chat-v2
+      prefix: voice-chat-v3
     paths:
       - .horizon/
       - target/
@@ -34,6 +34,7 @@ default:
 variables:
   CARGO_HOME: "$CI_PROJECT_DIR/.horizon/cargo"
   CARGO_TARGET_DIR: "$CI_PROJECT_DIR/target"
+  CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: never
   GH_CONFIG_DIR: "$CI_PROJECT_DIR/.gh"
   GIT_CONFIG_GLOBAL: "/tmp/voice-chat-gitconfig"
