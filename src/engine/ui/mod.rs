@@ -12,7 +12,7 @@ mod settings;
 mod volumes;
 mod widgets;
 
-use widgets::{CARD_LIGHT, CARD_LINE, Out, draw_tooltip, inside, slider_fraction};
+use widgets::{Out, draw_tooltip, inside, slider_fraction};
 
 #[cfg(test)]
 mod tests;
@@ -506,8 +506,6 @@ impl Menu {
 
         let cx = x0 + pad;
         let cw = w - pad * 2.0;
-        out.fill([cx, y0 + 20.0, cw, 1.0], CARD_LINE);
-        out.fill([cx, y0 + 21.0, cw, 1.0], CARD_LIGHT);
         match self.screen {
             Screen::Settings => {
                 self.draw_controls(out, view, cx, y0 + 22.0, cw, compact);
@@ -592,7 +590,11 @@ impl Menu {
                 if self.creating {
                     self.creating = false;
                 } else {
-                    self.screen = Screen::Main;
+                    self.screen = match self.screen {
+                        Screen::Advanced => Screen::Settings,
+                        Screen::Invite => Screen::Groups,
+                        _ => Screen::Main,
+                    };
                 }
                 self.focus = None;
                 self.combo = None;

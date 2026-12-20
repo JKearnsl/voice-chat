@@ -37,6 +37,10 @@ fn view() -> View {
             ("voice_chat.hk_whisper".into(), "not bound".into()),
             ("voice_chat.hk_mute".into(), "J".into()),
             ("voice_chat.hk_disable".into(), "K".into()),
+            ("voice_chat.hk_settings".into(), "F6".into()),
+            ("voice_chat.hk_groups".into(), "F7".into()),
+            ("voice_chat.hk_volumes".into(), "F8".into()),
+            ("voice_chat.hk_hud".into(), "F9".into()),
         ],
         devices: (vec!["USB Mic".into()], vec!["HDMI Out".into()]),
         volume_sources: vec![
@@ -300,12 +304,15 @@ fn settings_cards_fit_regular_and_compact_screens() {
         let panel_top = (screen_h - panel_h) / 2.0;
         let panel_bottom = panel_top + panel_h;
         assert!(cards[0][1] >= panel_top + 22.0);
-        assert!(cards[2][1] + cards[2][3] <= panel_bottom);
+        assert!(cards[2][1] + cards[2][3] <= panel_bottom - SUB_BORDER);
         for pair in cards.windows(2) {
             assert_eq!(pair[1][1] - pair[0][1] - pair[0][3], gap);
         }
         for widget in &m.widgets {
-            assert!(widget.rect[1] >= panel_top && widget.rect[1] + widget.rect[3] <= panel_bottom);
+            assert!(
+                widget.rect[1] >= panel_top
+                    && widget.rect[1] + widget.rect[3] <= panel_bottom - SUB_BORDER
+            );
         }
         let noise = m.hit_rect(&Action::ToggleNoise).unwrap();
         let method = m
@@ -684,6 +691,52 @@ fn activation_method_opens_the_shared_combobox() {
         Some(Action::PickActivation(crate::Activation::Speech))
     );
     assert!(m.combo.is_none());
+}
+
+#[test]
+fn back_returns_to_parent_screens() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.act(Action::Open(Screen::Settings));
+    m.act(Action::Open(Screen::Advanced));
+    m.act(Action::Back);
+    assert_eq!(m.screen, Screen::Settings);
+    m.act(Action::Open(Screen::Groups));
+    m.act(Action::Open(Screen::Invite));
+    m.act(Action::Back);
+    assert_eq!(m.screen, Screen::Groups);
+    m.act(Action::Back);
+    assert_eq!(m.screen, Screen::Main);
+}
+
+#[test]
+fn all_hotkeys_are_shown_in_two_columns() {
+    crate::i18n::set_language("en_us");
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut v = view();
+    v.hotkeys = (0..9)
+        .map(|i| (format!("Hotkey {i}"), format!("F{i}")))
+        .collect();
+    for screen_h in [320.0, 240.0] {
+        let mut m = Menu::default();
+        m.open(Some('v'));
+        m.screen = Screen::Settings;
+        let draws = m.draw(&v, [480.0, screen_h], [0.0, 0.0], &measure);
+        let labels = texts(&draws);
+        for i in 0..9 {
+            let what = format!("Hotkey {i}");
+            assert!(
+                labels.iter().any(|t| t == &what),
+                "{what} missing: {labels:?}"
+            );
+        }
+        assert!(
+            draws
+                .iter()
+                .any(|d| matches!(d, Draw::Fill(rect, _) if rect[1] + rect[3] <= screen_h - 8.0))
+        );
+    }
 }
 
 #[test]

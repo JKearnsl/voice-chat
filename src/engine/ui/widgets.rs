@@ -319,14 +319,24 @@ impl Out<'_> {
         self.text(text, [x, y], TITLE_INK);
     }
     pub(super) fn settings_card(&mut self, rect: [f32; 4], title: &str) {
+        self.card(rect, title, false);
+    }
+
+    pub(super) fn compact_card(&mut self, rect: [f32; 4], title: &str) {
+        self.card(rect, title, true);
+    }
+
+    fn card(&mut self, rect: [f32; 4], title: &str, compact: bool) {
         let [x, y, w, h] = rect;
+        let head = if compact { 12.0 } else { 16.0 };
         self.fill(rect, CARD_OUT);
         self.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], CARD_BG);
-        self.fill([x + 1.0, y + 1.0, w - 2.0, 14.0], CARD_HEAD);
+        self.fill([x + 1.0, y + 1.0, w - 2.0, head - 2.0], CARD_HEAD);
         self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], CARD_LIGHT);
-        self.fill([x + 1.0, y + 15.0, w - 2.0, 1.0], CARD_LINE);
-        self.fill([x + 1.0, y + 16.0, w - 2.0, 1.0], CARD_LIGHT);
-        self.text(title, [x + 6.0, y + 5.0], TITLE_INK);
+        self.fill([x + 1.0, y + head - 1.0, w - 2.0, 1.0], CARD_LINE);
+        self.fill([x + 1.0, y + head, w - 2.0, 1.0], CARD_LIGHT);
+        let title_y = y + ((head - 8.0) / 2.0).floor() + 1.0;
+        self.text(title, [x + 6.0, title_y], TITLE_INK);
     }
 
     pub(super) fn key_cap(
@@ -336,11 +346,17 @@ impl Out<'_> {
         max_w: f32,
         label: &str,
         bound: bool,
+        compact: bool,
     ) -> f32 {
-        let w = (self.width(label) + 10.0).clamp(26.0, max_w);
+        let w = (self.width(label) + 8.0).clamp(24.0, max_w);
         let x = right - w;
-        self.fill([x, y - 2.0, w, 12.0], KEY_OUT);
-        self.fill([x + 1.0, y - 1.0, w - 2.0, 10.0], KEY_BG);
+        let (top, height) = if compact {
+            (y - 1.0, 10.0)
+        } else {
+            (y - 2.0, 12.0)
+        };
+        self.fill([x, top, w, height], KEY_OUT);
+        self.fill([x + 1.0, top + 1.0, w - 2.0, height - 2.0], KEY_BG);
         let label = self.fit(label, w - 6.0);
         let tw = self.width(&label);
         self.text(
@@ -378,21 +394,13 @@ impl Out<'_> {
     ) {
         let [x, y, w, h] = rect;
         let label = self.fit(label, label_w - 4.0);
-        self.text(&label, [x, y + 3.0], INK);
+        self.text(&label, [x, y + (h - 8.0) / 2.0], INK);
         self.combobox([x + label_w, y, w - label_w, h], value, action);
     }
 
     /// `label  [current device ▾]` – the face opens the device list below it.
-    pub(super) fn device_picker(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        label: &str,
-        name: &str,
-        open: Action,
-    ) {
-        self.combobox_row([x, y, w, 14.0], 88.0, label, name, open);
+    pub(super) fn device_picker(&mut self, rect: [f32; 4], label: &str, name: &str, open: Action) {
+        self.combobox_row(rect, 88.0, label, name, open);
     }
 
     /// The open combobox list under its face. `current` and `pick` use the
