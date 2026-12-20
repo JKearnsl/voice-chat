@@ -1,6 +1,7 @@
 use crate::engine as vc;
 use mod_api::{
-    ClientHost, ConfigKind, Flow, Hooks, KeyRegistration, Registrar, RegistrationContext,
+    ClientHost, ConfigKind, Corner, DrawContext, Flow, GuiDraw, Hooks, Identifier, KeyRegistration,
+    Registrar, RegistrationContext,
 };
 
 #[allow(dead_code)]
@@ -12,6 +13,12 @@ impl Hooks for VoiceChat {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         for (name, what, default) in vc::HOTKEYS {
             r.register_key_mapping(KeyRegistration::new(name, default).label(what));
+        }
+    }
+
+    fn client_setup(&self, host: &mut dyn ClientHost, _: &mut mod_api::ClientSetupEvent) {
+        for (code, entries) in vc::i18n::game_translations() {
+            host.set_translations(code, &entries);
         }
     }
 
@@ -104,6 +111,16 @@ impl Hooks for VoiceChat {
     fn client_packet(&self, _: &mut dyn ClientHost, event: &mut mod_api::ClientPacketEvent<'_>) {
         if let Some(payload) = &event.packet.custom_payload {
             vc::payload(&payload.channel, &payload.data);
+        }
+    }
+
+    fn render_gui_post(
+        &self,
+        host: &dyn ClientHost,
+        event: &mut mod_api::RenderGuiPostEvent<'_>,
+    ) {
+        if host.on(vc::ID) {
+            draw_hud(host, &mut *event.draw, event.corners);
         }
     }
 
@@ -236,6 +253,108 @@ impl Hooks for VoiceChat {
         }
         vc::menu_char(event.c);
         Flow::Cancel
+    }
+}
+
+fn sprite_available(host: &dyn ClientHost, name: &str) -> bool {
+    Identifier::parse(name).is_ok_and(|id| host.gui_sprite(&id).is_some())
+}
+
+fn draw_status_line(
+    host: &dyn ClientHost,
+    draw: &mut dyn DrawContext,
+    corners: &mut mod_api::Corners,
+    corner: Corner,
+    line: &vc::Line,
+) {
+    let icon = line.icon.filter(|&name| sprite_available(host, name));
+    let icon_w = if icon.is_some() { 12.0 } else { 0.0 };
+    let w = icon_w + draw.text_width(&line.text) + 4.0;
+    let (x, y) = corners.place(corner, w, 12.0);
+    draw.fill([x, y, w, 12.0], 0x9000_0000);
+    if let Some(name) = icon {
+        draw.sprite(
+            name,
+            [0.0, 0.0, 16.0, 16.0],
+            [x + 1.0, y + 1.0, 10.0, 10.0],
+            None,
+        );
+    }
+    draw.text(
+        &line.text,
+        [x + icon_w + 2.0, y + 2.0],
+        line.rgb | 0xFF00_0000,
+        true,
+    );
+}
+
+fn draw_head(
+    draw: &mut dyn DrawContext,
+    corners: &mut mod_api::Corners,
+    head: &vc::Head,
+    mute_badge: bool,
+) {
+    let name_w = draw.text_width(&head.name);
+    let w = name_w + 24.0;
+    let (x, y) = corners.place(Corner::TopLeft, w, 16.0);
+    draw.fill([x, y, w, 16.0], 0x7000_0000);
+    let _ = draw.gui_paint(&[GuiDraw::PlayerFace {
+        uuid: head.uuid,
+        x: (x + 1.0) as i32,
+        y: (y + 1.0) as i32,
+        size: 14,
+        hat: true,
+        flip: false,
+        color: 0xFFFF_FFFF,
+    }]);
+    if !head.talking {
+        draw.fill([x + 1.0, y + 1.0, 14.0, 14.0], 0x4000_0000);
+    }
+    let frame = if head.talking {
+        0xFFFF_FFFF
+    } else {
+        0x70AA_AAAA
+    };
+    draw.fill([x, y, 16.0, 1.0], frame);
+    draw.fill([x, y + 15.0, 16.0, 1.0], frame);
+    draw.fill([x, y + 1.0, 1.0, 14.0], frame);
+    draw.fill([x + 15.0, y + 1.0, 1.0, 14.0], frame);
+    if head.muted && mute_badge {
+        draw.fill([x + 8.0, y + 8.0, 8.0, 8.0], 0xB010_1014);
+        draw.sprite(
+            "voice_chat:gui/icon_mute",
+            [0.0, 0.0, 16.0, 16.0],
+            [x + 8.0, y + 8.0, 8.0, 8.0],
+            None,
+        );
+    }
+    draw.text(
+        &head.name,
+        [x + 20.0, y + 4.0],
+        if head.talking {
+            0xFFFF_FFFF
+        } else {
+            0xFFAA_AAAA
+        },
+        true,
+    );
+}
+
+fn draw_hud(host: &dyn ClientHost, draw: &mut dyn DrawContext, corners: &mut mod_api::Corners) {
+    if host.native_corner_shown(Corner::TopLeft) {
+        if let Some(group) = vc::hud_group() {
+            draw_status_line(host, draw, corners, Corner::TopLeft, &group);
+        }
+        let mute_badge = sprite_available(host, "voice_chat:gui/icon_mute");
+        let max_heads = (draw.size()[1] / 32.0).floor().max(3.0) as usize;
+        for head in vc::hud_heads(max_heads) {
+            draw_head(draw, corners, &head, mute_badge);
+        }
+    }
+    if host.native_corner_shown(Corner::BottomLeft) {
+        for line in vc::hud() {
+            draw_status_line(host, draw, corners, Corner::BottomLeft, &line);
+        }
     }
 }
 

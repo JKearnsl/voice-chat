@@ -189,9 +189,20 @@ pub fn strings() -> &'static Strings {
     LANGUAGE.with(Cell::get)
 }
 
-pub fn game_translation(key: &str) -> Option<String> {
-    let strings = strings();
-    let text = match key {
+const GAME_KEYS: [&str; 9] = [
+    "voice_chat.hk_disable",
+    "voice_chat.hk_settings",
+    "voice_chat.hk_groups",
+    "voice_chat.hk_volumes",
+    "voice_chat.hk_hud",
+    "voice_chat.hk_menu",
+    "voice_chat.hk_mute",
+    "voice_chat.hk_ptt",
+    "voice_chat.hk_whisper",
+];
+
+fn game_text(strings: &Strings, key: &str) -> Option<&'static str> {
+    Some(match key {
         "voice_chat.hk_disable" => strings.hk_disable,
         "voice_chat.hk_settings" => strings.settings,
         "voice_chat.hk_groups" => strings.groups,
@@ -202,8 +213,24 @@ pub fn game_translation(key: &str) -> Option<String> {
         "voice_chat.hk_ptt" => strings.hk_ptt,
         "voice_chat.hk_whisper" => strings.hk_whisper,
         _ => return None,
-    };
-    Some(text.to_owned())
+    })
+}
+
+pub fn game_translation(key: &str) -> Option<String> {
+    game_text(strings(), key).map(str::to_owned)
+}
+
+pub fn game_translations() -> Vec<(&'static str, Vec<(String, String)>)> {
+    LANGUAGES
+        .iter()
+        .map(|(code, strings)| {
+            let entries = GAME_KEYS
+                .iter()
+                .filter_map(|key| Some(((*key).to_owned(), game_text(strings, key)?.to_owned())))
+                .collect();
+            (*code, entries)
+        })
+        .collect()
 }
 
 /// A server-sent Simple Voice Chat chat template in the current language.
@@ -282,6 +309,13 @@ mod tests {
             Some("Рация (зажать)")
         );
         assert_eq!(game_translation("options.key.sneak"), None);
+        let translations = game_translations();
+        assert_eq!(translations.len(), LANGUAGES.len());
+        assert!(
+            translations
+                .iter()
+                .all(|(_, entries)| entries.len() == GAME_KEYS.len())
+        );
         set_language("en_us");
     }
 }

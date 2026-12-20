@@ -21,12 +21,6 @@ file = "crates/horizon-client/src/game/network/remote/mod.rs"
 name = "voicechat_audio"
 source = "src/mixins/audio.rs"
 
-[[native.module]]
-id = "key_labels"
-file = "crates/horizon-client/src/game/modding/mods/mod.rs"
-name = "voicechat_key_labels"
-source = "src/mixins/key_labels.rs"
-
 [[native.mixin]]
 id = "tick"
 target = "horizon_client::game::remote::Game<'_>::tick_remote"
@@ -34,40 +28,6 @@ kind = "HEAD"
 helper = "src/mixins/tick.rs"
 bindings = [
   { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-]
-
-[[native.mixin]]
-id = "language"
-target = "horizon_client::game::options::Game<'_>::load_language"
-kind = "HEAD"
-helper = "src/mixins/language.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "code", ty = "&str", value = "code" },
-]
-
-[[native.mixin]]
-id = "options"
-target = "horizon_client::game::options::Game<'_>::open_options_at"
-kind = "HEAD"
-helper = "src/mixins/options.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-]
-
-[[native.mixin]]
-id = "hud"
-target = "horizon_client::game::extras::Game<'_>::draw_extras"
-kind = "AFTER_CALL"
-selector = "self.native_render_gui_post"
-require = 1
-ordinal = 0
-result = "()"
-helper = "src/mixins/hud.rs"
-bindings = [
-  { name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self" },
-  { name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "&mut *batch" },
-  { name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "$local_mut:corners:0" },
 ]
 
 [[native.mixin]]
