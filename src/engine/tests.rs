@@ -290,6 +290,63 @@ fn push_to_talk_toggle_and_hud_icons() {
 }
 
 #[test]
+fn group_invites_list_only_eligible_players_and_send_the_svc_command() {
+    use buf::Writer;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let none = |_: &str| None;
+    tick(None, &none);
+    tick(Some(world("invites.example.net")), &none);
+    let mut secret = Writer::new();
+    secret.raw(&[1; 16]).i32(24454).uuid(0xC).u8(0).i32(1275);
+    secret
+        .raw(&48f64.to_be_bytes())
+        .i32(1000)
+        .bool(true)
+        .utf("127.0.0.1")
+        .bool(false);
+    {
+        let mut v = voice();
+        let session = v.session.as_mut().unwrap();
+        session.secret = Some(Secret::parse(&secret.finish()).unwrap());
+        session.group = Some(0x77);
+        for (uuid, name, group, disconnected) in [
+            (0xC, "Me", Some(0x77), false),
+            (0xA, "Alex", None, false),
+            (0xB, "Member", Some(0x77), false),
+            (0xD, "Offline", None, true),
+            (0xE, "bad name", None, false),
+        ] {
+            session.insert_state(PlayerState {
+                uuid,
+                name: name.into(),
+                muted: false,
+                disabled: false,
+                disconnected,
+                group,
+            });
+        }
+        *v.shared.status.lock().unwrap() = Status::Connected;
+    }
+    let view = voice().view(Vec::new());
+    assert!(view.can_invite, "a group member can open the picker");
+    voice().menu.screen = ui::Screen::Invite;
+    let view = voice().view(Vec::new());
+    assert!(view.can_invite);
+    assert_eq!(
+        view.invite_players,
+        vec![ui::InviteRow {
+            uuid: 0xA,
+            name: "Alex".into(),
+            skin: None,
+        }]
+    );
+    voice().menu_action(ui::Action::Invite(0xA));
+    let done = tick(Some(world("invites.example.net")), &none);
+    assert_eq!(done.commands, vec!["voicechat invite Alex"]);
+    tick(None, &none);
+}
+
+#[test]
 fn group_roster_stays_visible_and_prioritises_speakers() {
     use buf::Writer;
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -568,16 +625,37 @@ fn settings_round_trip_and_cycle() {
     s.click(0);
     s.click(3);
     s.click(6);
+    s.click(8);
+    s.click(9);
+    s.click(10);
     // Device choices survive the round trip (None stores as "").
     s.input_device = Some("USB Mic".into());
     s.output_device = Some("HDMI Out".into());
     s.player_volumes.insert(0xAB, 70);
+    s.category_volumes.insert("music".into(), 60);
+    s.output_buffer = 5;
+    s.packet_buffering = true;
+    s.spatial_mode = SpatialMode::Reduced;
     let stored: HashMap<_, _> = s.stored().into_iter().collect();
     let back = Settings::load(&|k| stored.get(k).cloned());
     assert_eq!(back, s);
     assert_eq!(
-        (back.mode, back.volume, back.protocol),
-        (Mode::Voice, 125, Protocol::V26)
+        (
+            back.mode,
+            back.volume,
+            back.protocol,
+            back.activation,
+            back.noise_suppression,
+            back.auto_gain,
+        ),
+        (
+            Mode::Voice,
+            125,
+            Protocol::V26,
+            Activation::Speech,
+            true,
+            true,
+        )
     );
     // A None device loads back from its empty string.
     let mut bare = s.clone();
@@ -590,6 +668,134 @@ fn settings_round_trip_and_cycle() {
         compat_key("Play.Example.net:25565"),
         "compat.play.example.net_25565"
     );
+}
+
+#[test]
+fn noise_and_speech_settings_reach_the_microphone_controls() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    tick(None, &|_: &str| None);
+    {
+        let mut v = voice();
+        v.menu_action(ui::Action::ToggleNoise);
+        v.menu_action(ui::Action::PickActivation(Activation::Speech));
+        v.menu_action(ui::Action::ToggleAutoGain);
+        v.menu_action(ui::Action::Gain(25));
+        v.menu_action(ui::Action::OutputBuffer(2));
+        v.menu_action(ui::Action::TogglePacketBuffering);
+        v.menu_action(ui::Action::PickSpatial(SpatialMode::Reduced));
+    }
+    assert!(voice().settings.noise_suppression);
+    assert!(voice().settings.auto_gain);
+    assert_eq!(voice().settings.mic_gain, 100);
+    assert_eq!(voice().settings.activation, Activation::Speech);
+    let controls = voice().shared.controls.lock().unwrap().clone();
+    assert!(controls.noise_suppression);
+    assert!(controls.auto_gain);
+    assert_eq!(controls.activation, Activation::Speech);
+    assert_eq!(controls.output_buffer, 5);
+    assert!(controls.packet_buffering);
+    assert_eq!(controls.spatial_mode, SpatialMode::Reduced);
+    let stored: HashMap<_, _> = take_store().into_iter().collect();
+    assert_eq!(
+        stored.get("noise_suppression").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(stored.get("activation").map(String::as_str), Some("speech"));
+    assert_eq!(stored.get("auto_gain").map(String::as_str), Some("true"));
+
+    let mut v = voice();
+    v.menu_action(ui::Action::ToggleNoise);
+    v.menu_action(ui::Action::PickActivation(Activation::Threshold));
+    v.menu_action(ui::Action::ToggleAutoGain);
+    v.menu_action(ui::Action::OutputBuffer(-2));
+    v.menu_action(ui::Action::TogglePacketBuffering);
+    v.menu_action(ui::Action::PickSpatial(SpatialMode::Normal));
+    drop(v);
+    take_store();
+}
+
+#[test]
+fn category_messages_update_the_list_and_disconnect_clears_categories() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    tick(None, &|_: &str| None);
+    tick(Some(world("categories.example.net")), &|_: &str| None);
+    let mut category = buf::Writer::new();
+    category
+        .utf("music")
+        .utf("Music")
+        .bool(false)
+        .bool(true)
+        .utf("Recorded music")
+        .bool(false)
+        .bool(false)
+        .bool(false);
+    assert!(payload("voicechat:add_category", &category.finish()));
+    assert!(
+        voice()
+            .session
+            .as_ref()
+            .unwrap()
+            .categories
+            .contains_key("music")
+    );
+    assert_eq!(
+        voice().shared.category_parents.lock().unwrap().get("music"),
+        Some(&None),
+    );
+    let rows = voice().volume_sources();
+    assert!(
+        rows.iter()
+            .any(|row| row.category.as_deref() == Some("music") && row.name == "Music")
+    );
+
+    voice().menu_action(ui::Action::CategoryVolume("music".into(), 65));
+    assert_eq!(voice().settings.category_volumes.get("music"), Some(&65));
+    assert_eq!(
+        voice()
+            .shared
+            .controls
+            .lock()
+            .unwrap()
+            .category_volumes
+            .get("music"),
+        Some(&0.65)
+    );
+    let stored: HashMap<_, _> = take_store().into_iter().collect();
+    assert_eq!(
+        stored.get("category_volumes").map(String::as_str),
+        Some("music:65")
+    );
+
+    payload(
+        "voicechat:remove_category",
+        &buf::Writer::new().utf("music").finish(),
+    );
+    assert!(
+        !voice()
+            .session
+            .as_ref()
+            .unwrap()
+            .categories
+            .contains_key("music")
+    );
+    assert_eq!(voice().settings.category_volumes.get("music"), Some(&65));
+    payload(
+        "voicechat:add_category",
+        &buf::Writer::new()
+            .utf("music")
+            .utf("Music")
+            .bool(false)
+            .bool(false)
+            .bool(false)
+            .bool(false)
+            .bool(false)
+            .finish(),
+    );
+    tick(None, &|_: &str| None);
+    assert!(voice().shared.category_parents.lock().unwrap().is_empty());
+    voice().settings.category_volumes.clear();
+    voice().apply_controls();
+    take_store();
 }
 
 #[test]
@@ -819,6 +1025,84 @@ fn pick_device_and_meter_click_update_settings_offline() {
 }
 
 #[test]
+fn dedicated_hotkeys_open_screens_and_toggle_hud_without_defaults() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    tick(None, &|_: &str| None);
+    for name in [KEY_SETTINGS, KEY_GROUPS, KEY_VOLUMES, KEY_HUD] {
+        let entry = HOTKEYS.iter().find(|entry| entry.0 == name).unwrap();
+        assert_eq!(entry.2, DEFAULT_UNBOUND);
+        assert!(i18n::game_translation(entry.1).is_some());
+    }
+    for (action, screen) in [
+        (Key::Settings, ui::Screen::Settings),
+        (Key::Groups, ui::Screen::Groups),
+        (Key::Volumes, ui::Screen::Volumes),
+    ] {
+        key(action, true);
+        assert!(menu_is_open());
+        assert_eq!(voice().menu.screen, screen);
+        voice().menu.reset();
+    }
+    let hud = voice().settings.hud;
+    key(Key::ToggleHud, true);
+    assert_eq!(voice().settings.hud, !hud);
+    key(Key::ToggleHud, false);
+    assert_eq!(voice().settings.hud, !hud);
+    key(Key::ToggleHud, true);
+    assert_eq!(voice().settings.hud, hud);
+    take_store();
+}
+
+#[test]
+fn audio_tests_stop_on_navigation_close_and_device_changes() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    use_sound_card(false);
+    tick(None, &|_: &str| None);
+    tick(Some(world("audio-tests.example.net")), &|_: &str| None);
+    {
+        let mut v = voice();
+        v.settings.disabled = false;
+        v.settings.muted = false;
+        v.apply_controls();
+        *v.devices.lock().unwrap() = Devices {
+            input: Ok("test microphone".into()),
+            output: Ok("test speakers".into()),
+        };
+        v.menu.open(None);
+        v.menu.screen = ui::Screen::Settings;
+        v.menu_action(ui::Action::ToggleMicTest);
+    }
+    assert!(voice().mic_test.is_some());
+    assert!(voice().speaker_test.is_none());
+    voice().menu_action(ui::Action::Back);
+    assert!(voice().mic_test.is_none());
+    assert!(voice().speaker_test.is_none());
+
+    voice().menu_action(ui::Action::ToggleSpeakerTest);
+    assert!(voice().speaker_test.is_some());
+    menu_sync(false);
+    assert!(voice().mic_test.is_none());
+    assert!(voice().speaker_test.is_none());
+
+    voice().menu_action(ui::Action::ToggleMicTest);
+    voice().menu_action(ui::Action::PickDevice {
+        input: true,
+        name: Some("Other microphone".into()),
+    });
+    assert!(voice().mic_test.is_none());
+
+    voice().menu_action(ui::Action::ToggleSpeakerTest);
+    assert!(voice().speaker_test.is_some());
+    voice().menu.close();
+    assert!(menu_take_close());
+    assert!(voice().speaker_test.is_none());
+
+    tick(None, &|_: &str| None);
+    take_store();
+    use_sound_card(true);
+}
+
+#[test]
 fn disabling_voice_chat_closes_audio_for_every_control() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let none = |_: &str| None;
@@ -868,4 +1152,62 @@ fn disabling_voice_chat_closes_audio_for_every_control() {
     tick(None, &none);
     assert_eq!(AUDIO_PROBE.live.load(Ordering::Relaxed), 0);
     take_store();
+}
+
+#[test]
+fn server_voicechat_chat_gets_localised_fallbacks() {
+    use mod_api::text::{Text, TextContent, TextHover};
+    crate::i18n::set_language("ru_ru");
+    let mut invited = Text::translate(
+        "message.voicechat.invite_successful",
+        vec![Text::literal("Alex")],
+    );
+    crate::localize_server_chat(&mut invited);
+    assert_eq!(invited.plain(), "Успешно пригласили Alex");
+
+    let mut accept = Text::translate("message.voicechat.accept_invite", vec![]);
+    let mut hover = mod_api::text::TextStyle::default();
+    hover.hover = Some(TextHover::Text(Box::new(Text::translate(
+        "message.voicechat.accept_invite.hover",
+        vec![],
+    ))));
+    accept.style = hover;
+    let mut invite = Text::translate(
+        "message.voicechat.invite",
+        vec![Text::literal("Alex"), Text::literal("Builders"), accept],
+    );
+    crate::localize_server_chat(&mut invite);
+    assert_eq!(
+        invite.plain(),
+        "Alex пригласил вас в группу Builders. ПРИНЯТЬ"
+    );
+    let TextContent::Translatable { arguments, .. } = &invite.content else {
+        panic!("expected an invitation translation");
+    };
+    let TextHover::Text(tip) = arguments[2].style.hover.as_ref().unwrap() else {
+        panic!("expected a hover tooltip");
+    };
+    assert_eq!(tip.plain(), "Нажмите, чтобы принять приглашение");
+
+    let mut unknown = Text::translate("message.voicechat.unknown", vec![]);
+    crate::localize_server_chat(&mut unknown);
+    assert!(matches!(
+        unknown.content,
+        TextContent::Translatable { fallback: None, .. }
+    ));
+}
+
+#[test]
+fn recording_notices_keep_the_saved_path_as_a_link() {
+    crate::i18n::set_language("ru_ru");
+    let notice =
+        crate::engine::ChatNotice::linked(crate::i18n::strings().recording_saved, "/tmp/rec");
+    assert_eq!(notice.before, "Запись сохранена: ");
+    assert_eq!(notice.link.as_deref(), Some("/tmp/rec"));
+    assert!(notice.after.is_empty());
+    let started =
+        crate::engine::ChatNotice::linked(crate::i18n::strings().recording_started, "/tmp/rec");
+    assert_eq!(started.before, "Запись начата: ");
+    assert_eq!(started.link.as_deref(), Some("/tmp/rec"));
+    assert_eq!(crate::engine::ChatNotice::plain("plain").before, "plain");
 }

@@ -1,13 +1,40 @@
 use super::session::Session;
 use super::{Key, Settings, World, ui};
-use crate::audio::{AudioIo, Devices, MicQueue};
+use crate::audio::{AudioIo, Devices, MicQueue, testing};
 use crate::i18n::{self, fmt, strings};
 use crate::mix::Mixer;
 use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status};
 use crate::proto::{self, Group, PlayerState, Secret};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatNotice {
+    pub before: String,
+    pub link: Option<String>,
+    pub after: String,
+}
+
+impl ChatNotice {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            before: text.into(),
+            link: None,
+            after: String::new(),
+        }
+    }
+
+    pub fn linked(template: &str, path: &str) -> Self {
+        let (before, after) = template.split_once("{}").unwrap_or((template, ""));
+        Self {
+            before: before.to_owned(),
+            link: Some(path.to_owned()),
+            after: after.to_owned(),
+        }
+    }
+}
 
 pub(super) struct Voice {
     pub(super) settings: Settings,
@@ -15,9 +42,10 @@ pub(super) struct Voice {
     pub(super) session: Option<Session>,
     /// Custom payloads for the server, sent at the tick.
     pub(super) outbox: Vec<(String, Vec<u8>)>,
+    pub(super) commands: Vec<String>,
     /// Settings to write back, and chat lines for the player.
     pub(super) store: Vec<(String, String)>,
-    pub(super) chat: Vec<String>,
+    pub(super) chat: Vec<ChatNotice>,
     pub(super) shared: Arc<Shared>,
     pub(super) mixer: Arc<Mutex<Mixer>>,
     pub(super) mic: Arc<MicQueue>,
@@ -28,7 +56,10 @@ pub(super) struct Voice {
     /// Device names for the settings screen, refreshed while it is open.
     pub(super) device_list: Option<(Vec<String>, Vec<String>)>,
     pub(super) devices_scanned: Option<Instant>,
-    pub(super) volume_order: Option<Vec<u128>>,
+    pub(super) volume_order: Option<Vec<ui::VolumeKey>>,
+    pub(super) skins: HashMap<u128, String>,
+    pub(super) mic_test: Option<testing::MicTest>,
+    pub(super) speaker_test: Option<Instant>,
 }
 
 pub(super) fn voice() -> MutexGuard<'static, Voice> {
@@ -38,6 +69,7 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             loaded: false,
             session: None,
             outbox: Vec::new(),
+            commands: Vec::new(),
             store: Vec::new(),
             chat: Vec::new(),
             shared: Arc::default(),
@@ -50,9 +82,30 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             device_list: None,
             devices_scanned: None,
             volume_order: None,
+            skins: HashMap::new(),
+            mic_test: None,
+            speaker_test: None,
         })
     });
     VOICE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn player_uuids() -> Vec<u128> {
+    let v = voice();
+    let Some(session) = v.session.as_ref() else {
+        return Vec::new();
+    };
+    let mut uuids: Vec<_> = session.states.keys().copied().collect();
+    if let Some(secret) = &session.secret
+        && !uuids.contains(&secret.player)
+    {
+        uuids.push(secret.player);
+    }
+    uuids
+}
+
+pub fn set_player_skins(skins: HashMap<u128, String>) {
+    voice().skins = skins;
 }
 
 static SOUND_CARD: AtomicBool = AtomicBool::new(true);
@@ -92,9 +145,15 @@ impl Voice {
         let s = &self.settings;
         let mut c = self.shared.controls.lock().unwrap();
         c.mode = s.mode;
+        c.activation = s.activation;
         c.muted = s.muted;
         c.disabled = s.disabled;
+        c.noise_suppression = s.noise_suppression;
+        c.auto_gain = s.auto_gain;
         c.volume = s.volume as f32 / 100.0;
+        c.output_buffer = s.output_buffer as usize;
+        c.packet_buffering = s.packet_buffering;
+        c.spatial_mode = s.spatial_mode;
         c.mic_gain = s.mic_gain as f32 / 100.0;
         c.threshold_db = s.threshold as f32;
         c.player_volumes = s
@@ -102,6 +161,16 @@ impl Voice {
             .iter()
             .map(|(uuid, volume)| (*uuid, *volume as f32 / 100.0))
             .collect();
+        c.category_volumes = s
+            .category_volumes
+            .iter()
+            .map(|(id, volume)| (id.clone(), *volume as f32 / 100.0))
+            .collect();
+        drop(c);
+        self.mixer
+            .lock()
+            .unwrap()
+            .set_prebuffer(s.output_buffer as usize);
     }
 
     pub(super) fn save(&mut self) {
@@ -116,8 +185,123 @@ impl Voice {
         self.apply_controls();
     }
 
+    fn take_recording(&self) -> Option<Arc<crate::engine::recording::Recording>> {
+        self.shared.recording.lock().unwrap().take()
+    }
+
+    fn poll_recording(&mut self) {
+        let (error, recording) = {
+            let mut slot = self.shared.recording.lock().unwrap();
+            let error = slot.as_ref().and_then(|recording| recording.take_error());
+            let recording = error.is_some().then(|| slot.take()).flatten();
+            (error, recording)
+        };
+        let Some(error) = error else {
+            return;
+        };
+        drop(recording);
+        let message = fmt(strings().recording_failed, &[&error]);
+        self.chat.push(ChatNotice::plain(message.clone()));
+        self.menu.say(message, true);
+    }
+
+    pub(super) fn toggle_recording(&mut self) {
+        let active = self.take_recording();
+        if let Some(recording) = active {
+            let path = recording.path().display().to_string();
+            let message = fmt(strings().recording_saved, &[&path]);
+            drop(recording);
+            self.chat
+                .push(ChatNotice::linked(strings().recording_saved, &path));
+            self.menu.say(message, false);
+            return;
+        }
+        let connected = self.session.as_ref().is_some_and(|session| {
+            session
+                .secret
+                .as_ref()
+                .is_some_and(|secret| secret.allow_recording)
+                && *self.shared.status.lock().unwrap() == Status::Connected
+        });
+        if !connected {
+            let message = strings().recording_unavailable.to_owned();
+            self.chat.push(ChatNotice::plain(message.clone()));
+            self.menu.say(message, true);
+            return;
+        }
+        match crate::engine::recording::Recording::start() {
+            Ok(recording) => {
+                let path = recording.path().display().to_string();
+                *self.shared.recording.lock().unwrap() = Some(Arc::new(recording));
+                self.chat
+                    .push(ChatNotice::linked(strings().recording_started, &path));
+                self.menu
+                    .say(fmt(strings().recording_started, &[&path]), false);
+            }
+            Err(error) => {
+                let message = fmt(strings().recording_failed, &[&error]);
+                self.chat.push(ChatNotice::plain(message.clone()));
+                self.menu.say(message, true);
+            }
+        }
+    }
+
+    pub(super) fn stop_audio_tests(&mut self) {
+        self.mic_test = None;
+        self.speaker_test = None;
+        self.mixer.lock().unwrap().stop(testing::SPEAKER_CHANNEL);
+    }
+
+    pub(super) fn toggle_mic_test(&mut self) {
+        if self.mic_test.is_some() {
+            self.mic_test = None;
+            return;
+        }
+        if self.settings.disabled {
+            self.menu.say(strings().voice_chat_off.to_owned(), true);
+            return;
+        }
+        if self.session.as_ref().is_some_and(|s| s.audio.is_none()) {
+            self.restart_audio();
+        }
+        if let Err(error) = self.devices.lock().unwrap().input.clone() {
+            self.menu.say(fmt(strings().mic_error, &[&error]), true);
+            return;
+        }
+        match testing::MicTest::start(self.shared.clone(), self.mic.clone(), self.mixer.clone()) {
+            Ok(test) => self.mic_test = Some(test),
+            Err(error) => self.menu.say(fmt(strings().mic_error, &[&error]), true),
+        }
+    }
+
+    pub(super) fn toggle_speaker_test(&mut self) {
+        if self.speaker_test.take().is_some() {
+            self.mixer.lock().unwrap().stop(testing::SPEAKER_CHANNEL);
+            return;
+        }
+        if self.settings.disabled {
+            self.menu.say(strings().voice_chat_off.to_owned(), true);
+            return;
+        }
+        if self.session.as_ref().is_some_and(|s| s.audio.is_none()) {
+            self.restart_audio();
+        }
+        if let Err(error) = self.devices.lock().unwrap().output.clone() {
+            self.menu.say(fmt(strings().spk_error, &[&error]), true);
+            return;
+        }
+        let mut mixer = self.mixer.lock().unwrap();
+        for frame in testing::speaker_frames() {
+            mixer.push(testing::SPEAKER_CHANNEL, frame);
+        }
+        mixer.end(testing::SPEAKER_CHANNEL);
+        drop(mixer);
+        self.speaker_test = Some(Instant::now());
+    }
+
     /// Closes audio while voice chat is disabled, or applies the selected devices.
     pub(super) fn restart_audio(&mut self) {
+        self.stop_audio_tests();
         self.device_list = None;
         self.mic.clear();
         if self.settings.disabled {
@@ -129,6 +313,7 @@ impl Voice {
             self.shared
                 .mic_level
                 .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
+            self.shared.mic_speech.store(0, Ordering::Relaxed);
             *self.devices.lock().unwrap() = Devices::default();
             self.mixer.lock().unwrap().clear();
             return;
@@ -183,6 +368,9 @@ impl Voice {
     }
 
     fn leave(&mut self) {
+        let recording = self.take_recording();
+        drop(recording);
+        self.stop_audio_tests();
         self.shared.connection.fetch_add(1, Ordering::Relaxed);
         self.session = None;
         self.mic.clear();
@@ -190,8 +378,10 @@ impl Voice {
         self.shared
             .mic_level
             .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
+        self.shared.mic_speech.store(0, Ordering::Relaxed);
         self.shared.talking.lock().unwrap().clear();
         self.shared.activity.lock().unwrap().clear();
+        self.shared.category_parents.lock().unwrap().clear();
         self.shared.sources.lock().unwrap().clear();
         *self.shared.status.lock().unwrap() = Status::Idle;
         *self.shared.mic_error.lock().unwrap() = None;
@@ -200,10 +390,15 @@ impl Voice {
 
     fn on_secret(&mut self, data: &[u8]) {
         let Ok(secret) = Secret::parse(data) else {
-            self.chat
-                .push("Voice chat: the server sent a secret this version can't read".into());
+            self.chat.push(ChatNotice::plain(
+                "Voice chat: the server sent a secret this version can't read",
+            ));
             return;
         };
+        if !secret.allow_recording {
+            let recording = self.take_recording();
+            drop(recording);
+        }
         let Some(redirect) = self.redirect else {
             return;
         };
@@ -232,7 +427,8 @@ impl Voice {
         ) {
             Ok(conn) => Some(conn),
             Err(e) => {
-                self.chat.push(format!("Voice chat can't start: {e}"));
+                self.chat
+                    .push(ChatNotice::plain(format!("Voice chat can't start: {e}")));
                 None
             }
         };
@@ -277,6 +473,22 @@ impl Voice {
                     session.groups.remove(&id);
                 }
             }
+            "voicechat:add_category" => {
+                if let Ok(category) = proto::Category::parse(data) {
+                    self.shared
+                        .category_parents
+                        .lock()
+                        .unwrap()
+                        .insert(category.id.clone(), category.parent.clone());
+                    session.categories.insert(category.id.clone(), category);
+                }
+            }
+            "voicechat:remove_category" => {
+                if let Ok(id) = proto::parse_category_removal(data) {
+                    session.categories.remove(&id);
+                    self.shared.category_parents.lock().unwrap().remove(&id);
+                }
+            }
             "voicechat:joined_group" => {
                 if let Ok((group, wrong_password)) = proto::parse_joined_group(data) {
                     if wrong_password {
@@ -300,6 +512,7 @@ impl Voice {
     }
 
     fn tick(&mut self, world: World, get: &dyn Fn(&str) -> Option<String>) {
+        self.poll_recording();
         if !self.loaded {
             self.loaded = true;
             self.settings = Settings::load(get);
@@ -372,6 +585,7 @@ pub fn tick(world: Option<World>, get: &dyn Fn(&str) -> Option<String>) -> Tick 
     }
     Tick {
         payloads: std::mem::take(&mut v.outbox),
+        commands: std::mem::take(&mut v.commands),
         store: std::mem::take(&mut v.store),
         chat: std::mem::take(&mut v.chat),
     }
@@ -380,8 +594,9 @@ pub fn tick(world: Option<World>, get: &dyn Fn(&str) -> Option<String>) -> Tick 
 #[derive(Default)]
 pub struct Tick {
     pub payloads: Vec<(String, Vec<u8>)>,
+    pub commands: Vec<String>,
     pub store: Vec<(String, String)>,
-    pub chat: Vec<String>,
+    pub chat: Vec<ChatNotice>,
 }
 
 /// A custom payload from the server: true when it was the voice chat's.
@@ -405,6 +620,19 @@ pub fn key(which: Key, down: bool) {
             v.send_state();
         }
         Key::Disable if down => v.click(2),
+        Key::Settings | Key::Groups | Key::Volumes if down => {
+            v.menu.open(None);
+            v.menu.screen = match which {
+                Key::Settings => ui::Screen::Settings,
+                Key::Groups => ui::Screen::Groups,
+                Key::Volumes => ui::Screen::Volumes,
+                _ => unreachable!(),
+            };
+        }
+        Key::ToggleHud if down => {
+            v.settings.hud = !v.settings.hud;
+            v.save();
+        }
         _ => {}
     }
 }

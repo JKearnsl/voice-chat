@@ -3,8 +3,8 @@
 //! resource pack). It lays itself out from a [`View`] of the voice chat each
 //! frame and keeps only what is typed and focused. Every label is localised
 //! through [`crate::i18n`].
-use crate::Settings;
 use crate::i18n::strings;
+use crate::{Activation, Settings, SpatialMode};
 
 mod groups;
 mod main;
@@ -12,7 +12,7 @@ mod settings;
 mod volumes;
 mod widgets;
 
-use widgets::{CARD_LIGHT, CARD_LINE, Out, draw_tooltip, inside, slider_fraction};
+use widgets::{Out, draw_tooltip, inside, slider_fraction};
 
 #[cfg(test)]
 mod tests;
@@ -26,7 +26,7 @@ pub enum Draw {
     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
     /// `name`, stretched into `dst` (GUI pixels). Maps to `native_sprite`.
     Sprite {
-        name: &'static str,
+        name: String,
         src: [f32; 4],
         dst: [f32; 4],
     },
@@ -40,6 +40,8 @@ pub enum Screen {
     Settings,
     Groups,
     Volumes,
+    Invite,
+    Advanced,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,27 +51,34 @@ pub enum Action {
     Mode,
     Volume(i32),
     PlayerVolume(u128, u32),
+    CategoryVolume(String, u32),
     Gain(i32),
+    ToggleNoise,
+    ToggleAutoGain,
+    ToggleMicTest,
+    ToggleSpeakerTest,
+    ToggleRecording,
+    OutputBuffer(i32),
+    TogglePacketBuffering,
+    OpenCombo(ComboKind),
+    ScrollCombo(i32),
+    PickActivation(Activation),
+    PickSpatial(SpatialMode),
+    PickGroupKind(i16),
     /// Pointer on the level meter; the fraction along its handle track
     /// (0.0 = quiet, 1.0 = loud).
     ThresholdAt(f32),
-    /// Open or close the input/output device list under its picker.
-    OpenDrop {
-        input: bool,
-    },
     /// Pick a device from the open list; `None` is the OS default.
     PickDevice {
         input: bool,
         name: Option<String>,
     },
-    /// Scroll the open device list.
-    DropScroll(i32),
     Join(u128),
+    Invite(u128),
     JoinWithPassword,
     CancelJoin,
     Leave,
     Focus(Field),
-    Kind,
     Create,
     ShowCreate,
     CancelCreate,
@@ -85,13 +94,31 @@ pub enum Field {
     Password,
     JoinPassword,
     Search,
+    InviteSearch,
 }
 
-/// A device list open under a picker.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dropdown {
-    pub input: bool,
-    pub scroll: usize,
+/// Which list a combobox opens under its face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComboKind {
+    InputDevice,
+    OutputDevice,
+    Activation,
+    Spatial,
+    GroupKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ComboState {
+    kind: ComboKind,
+    scroll: usize,
+}
+
+/// A player the current group can invite.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InviteRow {
+    pub uuid: u128,
+    pub name: String,
+    pub skin: Option<String>,
 }
 
 /// A group as the menu lists it.
@@ -104,14 +131,33 @@ pub struct GroupRow {
     pub ours: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum VolumeKey {
+    Source(u128),
+    Category(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct VolumeRow {
     pub uuid: u128,
+    pub category: Option<String>,
     pub name: String,
+    pub description: Option<String>,
+    pub icon: Option<Box<[u32; 256]>>,
+    pub skin: Option<String>,
+    pub indented: bool,
     pub volume: u32,
     pub speaking: bool,
     pub activity: u32,
     pub distance: Option<f64>,
+}
+
+impl VolumeRow {
+    pub fn key(&self) -> VolumeKey {
+        self.category
+            .clone()
+            .map_or(VolumeKey::Source(self.uuid), VolumeKey::Category)
+    }
 }
 
 /// The voice chat as the menu shows it this frame.
@@ -119,7 +165,12 @@ pub struct View {
     pub status: (String, u32),
     pub settings: Settings,
     pub level_db: f32,
+    pub speech: f32,
+    pub mic_test: bool,
+    pub speaker_test: bool,
     pub connected: bool,
+    pub recording_allowed: bool,
+    pub recording: Option<std::time::Duration>,
     pub groups_enabled: bool,
     pub groups: Vec<GroupRow>,
     /// The hotkeys: what each does and the key bound to it, already named.
@@ -127,6 +178,8 @@ pub struct View {
     /// Input and output device names for the settings screen.
     pub devices: (Vec<String>, Vec<String>),
     pub volume_sources: Vec<VolumeRow>,
+    pub can_invite: bool,
+    pub invite_players: Vec<InviteRow>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -154,15 +207,11 @@ pub struct Menu {
     pub join_password: String,
     pub message: Option<(String, u32)>,
     volume_search: String,
+    invite_search: String,
     scroll: usize,
     threshold_drag: bool,
-    volume_drag: Option<u128>,
-    /// The device list open under a picker, if any.
-    dropdown: Option<Dropdown>,
-    /// Where each device picker's face was drawn last frame, so the dropdown
-    /// knows where to hang.
-    drop_anchor_in: Option<[f32; 4]>,
-    drop_anchor_out: Option<[f32; 4]>,
+    volume_drag: Option<VolumeKey>,
+    combo: Option<ComboState>,
     /// The character of the key that opened the menu, typed with it.
     skip_char: Option<char>,
     widgets: Vec<Widget>,
@@ -184,7 +233,8 @@ impl Menu {
         self.creating = false;
         self.join_password.clear();
         self.volume_search.clear();
-        self.dropdown = None;
+        self.invite_search.clear();
+        self.combo = None;
         self.threshold_drag = false;
         self.volume_drag = None;
         self.skip_char = None;
@@ -220,6 +270,10 @@ impl Menu {
                     *uuid,
                     (slider_fraction(w.rect, at) * 200.0).round() as u32,
                 ),
+                Action::CategoryVolume(id, _) => Action::CategoryVolume(
+                    id.clone(),
+                    (slider_fraction(w.rect, at) * 200.0).round() as u32,
+                ),
                 other => other.clone(),
             })
     }
@@ -242,16 +296,26 @@ impl Menu {
                 .rect;
             return Some(Action::ThresholdAt(slider_fraction(rect, at)));
         }
-        let uuid = self.volume_drag?;
-        let rect = self
-            .widgets
-            .iter()
-            .find(|w| matches!(w.action, Action::PlayerVolume(id, _) if id == uuid))?
-            .rect;
-        Some(Action::PlayerVolume(
-            uuid,
-            (slider_fraction(rect, at) * 200.0).round() as u32,
-        ))
+        let key = self.volume_drag.as_ref()?;
+        let volume = |rect| (slider_fraction(rect, at) * 200.0).round() as u32;
+        match key {
+            VolumeKey::Source(uuid) => {
+                let rect = self
+                    .widgets
+                    .iter()
+                    .find(|w| matches!(w.action, Action::PlayerVolume(id, _) if id == *uuid))?
+                    .rect;
+                Some(Action::PlayerVolume(*uuid, volume(rect)))
+            }
+            VolumeKey::Category(category) => {
+                let rect = self
+                    .widgets
+                    .iter()
+                    .find(|w| matches!(&w.action, Action::CategoryVolume(id, _) if id == category))?
+                    .rect;
+                Some(Action::CategoryVolume(category.clone(), volume(rect)))
+            }
+        }
     }
 
     pub fn end_drag(&mut self) -> bool {
@@ -266,6 +330,7 @@ impl Menu {
             Field::Password => &mut self.password,
             Field::JoinPassword => &mut self.join_password,
             Field::Search => &mut self.volume_search,
+            Field::InviteSearch => &mut self.invite_search,
         }
     }
 
@@ -278,7 +343,7 @@ impl Menu {
         let Some(f) = self.focus else { return };
         let max = match f {
             Field::Name => NAME_MAX,
-            Field::Search => SEARCH_MAX,
+            Field::Search | Field::InviteSearch => SEARCH_MAX,
             _ => PASSWORD_MAX,
         };
         let field = self.field_mut(f);
@@ -293,8 +358,8 @@ impl Menu {
         self.skip_char = None;
         match key {
             "key.keyboard.escape" => {
-                if self.dropdown.is_some() {
-                    self.dropdown = None;
+                if self.combo.is_some() {
+                    self.combo = None;
                     return None;
                 }
                 if self.joining.is_some() {
@@ -323,6 +388,8 @@ impl Menu {
             "key.keyboard.tab" => {
                 self.focus = if self.screen == Screen::Volumes {
                     Some(Field::Search)
+                } else if self.screen == Screen::Invite {
+                    Some(Field::InviteSearch)
                 } else {
                     match (self.focus, shift) {
                         (Some(Field::JoinPassword), _) => Some(Field::JoinPassword),
@@ -338,7 +405,7 @@ impl Menu {
             }
             "key.keyboard.enter" | "key.keyboard.keypad.enter" => match self.focus {
                 Some(Field::JoinPassword) => return Some(Action::JoinWithPassword),
-                Some(Field::Search) | None => {}
+                Some(Field::Search | Field::InviteSearch) | None => {}
                 Some(_) => return Some(Action::Create),
             },
             "key.keyboard.up" => self.scroll = self.scroll.saturating_sub(1),
@@ -354,6 +421,10 @@ impl Menu {
     }
 
     pub fn scroll_by(&mut self, steps: i32) {
+        if let Some(combo) = &mut self.combo {
+            combo.scroll = (combo.scroll as i32 - steps).max(0) as usize;
+            return;
+        }
         self.scroll = (self.scroll as i32 - steps).max(0) as usize;
     }
 
@@ -374,9 +445,11 @@ impl Menu {
         out.fill([0.0, 0.0, size[0], size[1]], 0x8000_0000);
         match self.screen {
             Screen::Main => self.draw_main(&mut out, view, size),
-            Screen::Settings | Screen::Groups | Screen::Volumes => {
-                self.draw_sub(&mut out, view, size)
-            }
+            Screen::Settings
+            | Screen::Groups
+            | Screen::Volumes
+            | Screen::Invite
+            | Screen::Advanced => self.draw_sub(&mut out, view, size),
         }
         if let Some(tip) = out.tip.take() {
             draw_tooltip(&mut out, &tip, size);
@@ -387,13 +460,18 @@ impl Menu {
 
     fn draw_sub(&mut self, out: &mut Out<'_>, view: &View, size: [f32; 2]) {
         let settings = self.screen == Screen::Settings;
-        let compact = settings && size[1] < 270.0;
-        let narrow = matches!(self.screen, Screen::Settings | Screen::Volumes);
+        let compact = settings && size[1] < 320.0;
+        let narrow = matches!(
+            self.screen,
+            Screen::Settings | Screen::Volumes | Screen::Invite | Screen::Advanced
+        );
         let w = (size[0] - 16.0)
             .min(if narrow { 320.0 } else { 340.0 })
             .max(if narrow { 220.0 } else { 240.0 });
         let h = if settings {
-            if compact { 235.0 } else { 263.0 }
+            if compact { 240.0 } else { 314.0 }
+        } else if self.screen == Screen::Advanced {
+            160.0
         } else {
             (size[1] - 16.0).clamp(216.0, 240.0)
         };
@@ -406,9 +484,19 @@ impl Menu {
             Screen::Settings => strings().settings,
             Screen::Groups => strings().groups,
             Screen::Volumes => strings().player_volumes,
+            Screen::Invite => strings().invite,
+            Screen::Advanced => strings().advanced,
             Screen::Main => strings().voice_chat,
         };
         out.heading(title, x0 + pad, y0 + 7.0);
+        if settings {
+            out.button(
+                [x0 + w - pad - 102.0, y0 + 5.0, 48.0, 14.0],
+                strings().advanced,
+                Action::Open(Screen::Advanced),
+                None,
+            );
+        }
         out.button(
             [x0 + w - pad - 48.0, y0 + 5.0, 48.0, 14.0],
             strings().back,
@@ -418,34 +506,25 @@ impl Menu {
 
         let cx = x0 + pad;
         let cw = w - pad * 2.0;
-        out.fill([cx, y0 + 20.0, cw, 1.0], CARD_LINE);
-        out.fill([cx, y0 + 21.0, cw, 1.0], CARD_LIGHT);
         match self.screen {
             Screen::Settings => {
-                self.draw_controls(
-                    out,
-                    view,
-                    cx,
-                    y0 + if compact { 22.0 } else { 23.0 },
-                    cw,
-                    compact,
-                );
-                self.draw_dropdown(out, view);
+                self.draw_controls(out, view, cx, y0 + 22.0, cw, compact);
             }
             Screen::Groups => self.draw_groups(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
             Screen::Volumes => self.draw_volumes(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            Screen::Invite => self.draw_invites(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            Screen::Advanced => self.draw_advanced(out, view, cx, y0 + 24.0, cw),
             Screen::Main => {}
         }
+        self.draw_combo(out, view);
     }
 
     /// What a click on the menu's own parts does; the rest is the voice
     /// chat's to do (returned).
     pub fn act(&mut self, action: Action) -> Option<Action> {
-        // Anything but the device list's own parts closes an open list.
-        if self.dropdown.is_some()
-            && !matches!(action, Action::OpenDrop { .. } | Action::DropScroll(_))
+        if self.combo.is_some() && !matches!(action, Action::OpenCombo(_) | Action::ScrollCombo(_))
         {
-            self.dropdown = None;
+            self.combo = None;
         }
         match action {
             Action::Focus(f) => self.focus = Some(f),
@@ -454,10 +533,17 @@ impl Menu {
                 return Some(Action::ThresholdAt(frac));
             }
             Action::PlayerVolume(uuid, volume) => {
-                self.volume_drag = Some(uuid);
+                self.volume_drag = Some(VolumeKey::Source(uuid));
                 return Some(Action::PlayerVolume(uuid, volume));
             }
-            Action::Kind => self.kind = (self.kind + 1) % 3,
+            Action::CategoryVolume(id, volume) => {
+                self.volume_drag = Some(VolumeKey::Category(id.clone()));
+                return Some(Action::CategoryVolume(id, volume));
+            }
+            Action::PickGroupKind(kind) => {
+                self.kind = kind.rem_euclid(3);
+                self.combo = None;
+            }
             Action::ShowCreate => {
                 self.creating = true;
                 self.focus = Some(Field::Name);
@@ -469,16 +555,22 @@ impl Menu {
                 self.focus = None;
                 self.message = None;
             }
-            Action::OpenDrop { input } => {
-                self.dropdown = match self.dropdown {
-                    Some(dd) if dd.input == input => None,
-                    _ => Some(Dropdown { input, scroll: 0 }),
+            Action::OpenCombo(kind) => {
+                self.focus = None;
+                self.combo = match self.combo {
+                    Some(combo) if combo.kind == kind => None,
+                    _ => Some(ComboState { kind, scroll: 0 }),
                 };
             }
-            Action::DropScroll(d) => {
-                if let Some(dd) = &mut self.dropdown {
-                    dd.scroll = (dd.scroll as i64 + d as i64).max(0) as usize;
+            Action::ScrollCombo(d) => {
+                if let Some(combo) = &mut self.combo {
+                    combo.scroll = (combo.scroll as i64 + d as i64).max(0) as usize;
                 }
+            }
+            Action::PickActivation(_) | Action::PickSpatial(_) | Action::PickDevice { .. } => {
+                self.combo = None;
+                self.focus = None;
+                return Some(action);
             }
             Action::CancelJoin => {
                 self.joining = None;
@@ -491,17 +583,21 @@ impl Menu {
                 self.focus = None;
                 self.creating = false;
                 self.message = None;
-                self.dropdown = None;
+                self.combo = None;
                 self.scroll = 0;
             }
             Action::Back => {
                 if self.creating {
                     self.creating = false;
                 } else {
-                    self.screen = Screen::Main;
+                    self.screen = match self.screen {
+                        Screen::Advanced => Screen::Settings,
+                        Screen::Invite => Screen::Groups,
+                        _ => Screen::Main,
+                    };
                 }
                 self.focus = None;
-                self.dropdown = None;
+                self.combo = None;
             }
             Action::Close => self.close(),
             other => {

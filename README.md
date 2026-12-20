@@ -13,10 +13,14 @@
 
 - Simple Voice Chat 2.6.x and 2.7.x protocol support.
 - Proximity audio with distance attenuation and stereo positioning.
-- Push-to-talk and voice activation with a live microphone meter.
-- Password-protected groups, group types, and a group member roster.
-- Per-player and per-source volume controls, including compatible modded audio sources.
+- Push-to-talk, dB or speech-based voice activation, optional RNNoise noise suppression, and automatic microphone gain.
+- Microphone loopback and speaker tests with the selected devices and processing settings.
+- Server-permitted WAV recording with separate microphone and remote-source tracks.
+- Password-protected groups, group types, a member roster, and player invitations.
+- Per-player and per-source volume controls, including compatible modded audio sources and Simple Voice Chat volume categories.
 - Speaking indicators, player heads, and group icons in the HUD.
+- Optional shortcuts for settings, groups, player volumes, and HUD visibility in Horizon's controls.
+- Adjustable output buffering, packet reordering, and normal, reduced, or disabled spatial audio.
 - Interface localization in English, Russian, Ukrainian, German, Spanish, French, Brazilian Portuguese, Simplified Chinese, Polish, and Italian.
 
 ## Interface
@@ -57,11 +61,11 @@ The server's voice UDP port must be reachable. A server without Simple Voice Cha
 
 ## Privacy and local data
 
-While voice chat is enabled, the microphone remains open for the live level meter, including in push-to-talk mode. In push-to-talk mode, audio is sent only while PTT or Whisper is held, plus a short release tail. Captured audio is not written to disk. Disable Voice Chat closes the audio streams and clears queued microphone samples.
+While voice chat is enabled, the microphone remains open for the live level meter, including in push-to-talk mode. In push-to-talk mode, audio is sent only while PTT or Whisper is held, plus a short release tail. Captured audio is written to disk only while you have a recording active and the server permits recording: each recording is saved to `voice_chat/recordings/` in the game directory as aligned WAV tracks for the microphone and remote sources. Disable Voice Chat closes the audio streams and clears queued microphone samples.
 
 Voice traffic uses client-server UDP only, with no peer-to-peer connections. The Simple Voice Chat server selects the voice host and port; an empty voice host falls back to the game server's address.
 
-The local `voice_chat-client.toml` stores audio and interface preferences, selected device names, per-player/source UUID volume overrides, and the negotiated protocol version for each server address. It does not store audio, group passwords, or voice encryption secrets.
+The local `voice_chat-client.toml` stores audio and interface preferences, selected device names, per-player and category volume overrides, and the negotiated protocol version for each server address. It does not store audio, group passwords, or voice encryption secrets.
 
 ## Compatibility
 
@@ -100,5 +104,6 @@ and AI-assisted development rules.
 Project code and original assets are available under the [MIT Licence](LICENSE).
 
 The vendored `opus-rs` code is covered by its BSD-3-Clause licence in `COPYING.OPUS`.
+Noise suppression uses the BSD-3-Clause licensed `nnnoiseless` Rust port of RNNoise.
 
 Simple Voice Chat is copyright Max Henkel and marked All Rights Reserved. This project is unofficial, is not affiliated with Max Henkel, and does not include Simple Voice Chat's original assets. The name is used only to describe protocol compatibility.

@@ -1,7 +1,7 @@
 use crate::Protocol;
 use crate::audio::AudioIo;
 use crate::net::Conn;
-use crate::proto::{COMPAT_26, COMPAT_27, Group, PlayerState, Secret};
+use crate::proto::{COMPAT_26, COMPAT_27, Category, Group, PlayerState, Secret};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ pub(crate) struct Session {
     names: HashMap<String, u128>,
     pub(crate) groups: HashMap<u128, Group>,
     pub(crate) group: Option<u128>,
+    pub(crate) categories: HashMap<String, Category>,
 }
 
 impl Session {
@@ -40,6 +41,7 @@ impl Session {
             names: HashMap::new(),
             groups: HashMap::new(),
             group: None,
+            categories: HashMap::new(),
         }
     }
 

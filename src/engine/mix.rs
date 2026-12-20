@@ -37,9 +37,9 @@ impl Voice {
     }
 }
 
-#[derive(Default)]
 pub struct Mixer {
     voices: HashMap<u128, Voice>,
+    prebuffer: usize,
     /// Mixed 48 kHz stereo not yet played.
     out: VecDeque<[f32; 2]>,
     /// The resampler: the last two source samples and the position between.
@@ -48,7 +48,24 @@ pub struct Mixer {
     phase: f64,
 }
 
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            voices: HashMap::new(),
+            prebuffer: PREBUFFER,
+            out: VecDeque::new(),
+            prev: [0.0; 2],
+            next: [0.0; 2],
+            phase: 0.0,
+        }
+    }
+}
+
 impl Mixer {
+    pub fn set_prebuffer(&mut self, frames: usize) {
+        self.prebuffer = frames.clamp(1, 8);
+    }
+
     pub fn push(&mut self, channel: u128, frame: Frame) {
         let now = Instant::now();
         let v = self
@@ -70,6 +87,10 @@ impl Mixer {
         }
     }
 
+    pub fn stop(&mut self, channel: u128) {
+        self.voices.remove(&channel);
+    }
+
     pub fn clear(&mut self) {
         self.voices.clear();
         self.out.clear();
@@ -80,7 +101,8 @@ impl Mixer {
         let now = Instant::now();
         let mut block = vec![[0f32; 2]; FRAME];
         self.voices.retain(|_, v| {
-            if !v.playing && (v.frames.len() >= PREBUFFER || (v.ended && !v.frames.is_empty())) {
+            if !v.playing && (v.frames.len() >= self.prebuffer || (v.ended && !v.frames.is_empty()))
+            {
                 v.playing = true;
             }
             if v.playing {
@@ -181,6 +203,11 @@ pub struct Listener {
     pub yaw: f32,
 }
 
+pub fn attenuation(distance: f32, max_distance: f32) -> Option<f32> {
+    (distance <= max_distance + 1.0)
+        .then(|| (1.0 - distance / max_distance.max(0.001)).clamp(0.0, 1.0))
+}
+
 /// Left and right gains for a voice at `at`, heard up to `max_distance`:
 /// none past it, full at the listener, linear between, and panned with equal
 /// power by the side it comes from. None when out of reach.
@@ -191,10 +218,7 @@ pub fn spatial(listener: &Listener, at: [f64; 3], max_distance: f32) -> Option<[
         at[2] - listener.eye[2],
     ];
     let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32;
-    if distance > max_distance + 1.0 {
-        return None;
-    }
-    let gain = (1.0 - distance / max_distance.max(0.001)).clamp(0.0, 1.0);
+    let gain = attenuation(distance, max_distance)?;
     let yaw = listener.yaw.to_radians();
     // Facing south, the right hand points west (-X).
     let right = [-yaw.cos() as f64, -yaw.sin() as f64];
@@ -235,12 +259,37 @@ mod tests {
     }
 
     #[test]
+    fn prebuffer_is_configurable_and_bounded() {
+        let mut mixer = Mixer::default();
+        mixer.set_prebuffer(1);
+        mixer.push(1, frame(0.5));
+        assert_eq!(mixer.sample(48_000), [0.5, 0.5]);
+        let mut large = Mixer::default();
+        large.set_prebuffer(100);
+        large.push(2, frame(0.25));
+        assert_eq!(large.sample(48_000), [0.0, 0.0]);
+        assert_eq!(large.prebuffer, 8);
+        large.set_prebuffer(0);
+        assert_eq!(large.prebuffer, 1);
+    }
+
+    #[test]
     fn an_ended_voice_plays_out_and_goes() {
         let mut m = Mixer::default();
         m.push(1, frame(0.25));
         m.end(1);
         assert_eq!(m.sample(48_000), [0.25, 0.25]);
         assert_eq!(m.voices(), 0);
+    }
+
+    #[test]
+    fn stop_removes_only_the_selected_voice() {
+        let mut mixer = Mixer::default();
+        mixer.push(1, frame(0.25));
+        mixer.push(2, frame(0.5));
+        mixer.stop(1);
+        assert_eq!(mixer.voices(), 1);
+        assert!(!mixer.voices.contains_key(&1));
     }
 
     #[test]

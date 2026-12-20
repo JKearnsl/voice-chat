@@ -1,8 +1,9 @@
 use super::widgets::*;
-use super::{Action, Field, Menu, Out, View};
+use super::{Action, ComboKind, Field, Menu, Out, Screen, View, Widget};
 use crate::i18n::{fmt, strings};
 
 const ROW: f32 = 30.0;
+const INVITE_ROW: f32 = 30.0;
 
 impl Menu {
     pub(super) fn draw_groups(
@@ -52,6 +53,16 @@ impl Menu {
                 ours.members.join(", ")
             };
             out.text(&out.fit(&members, w - 94.0), [x + 29.0, y + 15.0], INK_SOFT);
+            if view.can_invite {
+                out.icon_square(
+                    x + w - 58.0,
+                    y + 3.0,
+                    IC_INVITE,
+                    Action::Open(Screen::Invite),
+                    true,
+                    strings().invite,
+                );
+            }
             out.icon_square(
                 x + w - 30.0,
                 y + 3.0,
@@ -169,6 +180,82 @@ impl Menu {
         );
     }
 
+    pub(super) fn draw_invites(
+        &self,
+        out: &mut Out<'_>,
+        view: &View,
+        x: f32,
+        top: f32,
+        w: f32,
+        bottom: f32,
+    ) {
+        out.field(
+            [x, top, w, 16.0],
+            &self.invite_search,
+            strings().invite_search,
+            false,
+            self.focus == Some(Field::InviteSearch),
+            Action::Focus(Field::InviteSearch),
+        );
+        let query = self.invite_search.trim().to_lowercase();
+        let players: Vec<_> = view
+            .invite_players
+            .iter()
+            .filter(|player| query.is_empty() || player.name.to_lowercase().contains(&query))
+            .collect();
+        let y = top + 20.0;
+        let list_h = bottom - y;
+        out.fill([x, y, w, list_h], 0xFFA0_A0A0);
+        out.fill([x + 1.0, y + 1.0, w - 2.0, list_h - 2.0], 0xF018_181C);
+        let fits = (((list_h - 2.0) / INVITE_ROW).floor().max(1.0)) as usize;
+        let scroll = self.scroll.min(players.len().saturating_sub(fits));
+        if players.is_empty() {
+            out.sprite(
+                IC_INVITE,
+                [0.0, 0.0, 16.0, 16.0],
+                [x + (w - 24.0) / 2.0, y + list_h / 2.0 - 22.0, 24.0, 24.0],
+            );
+            let message = if query.is_empty() {
+                strings().no_players_to_invite
+            } else {
+                strings().no_matching_players
+            };
+            let empty = out.fit(message, w - 16.0);
+            out.text_sh(
+                &empty,
+                [x + (w - out.width(&empty)) / 2.0, y + list_h / 2.0 + 10.0],
+                0xAAAAAA,
+            );
+        }
+        for (index, player) in players.into_iter().skip(scroll).take(fits).enumerate() {
+            let ry = y + 1.0 + index as f32 * INVITE_ROW;
+            let row = [x + 1.0, ry, w - 2.0, INVITE_ROW];
+            if inside(row, out.mouse) {
+                out.fill(row, 0x303A_3A44);
+            }
+            out.fill([x + 1.0, ry + INVITE_ROW - 1.0, w - 2.0, 1.0], 0x20FF_FFFF);
+            let face = [x + 5.0, ry + 3.0, 24.0, 24.0];
+            out.sprite(IC_PLAYER_VOLUME, [0.0, 0.0, 16.0, 16.0], face);
+            out.player_head(player.skin.as_deref(), face);
+            out.text_sh(
+                &out.fit(&player.name, w - 72.0),
+                [x + 33.0, ry + 11.0],
+                0xFFFF_FFFF,
+            );
+            out.widgets.push(Widget {
+                rect: row,
+                action: Action::Invite(player.uuid),
+            });
+            out.icon_square(
+                x + w - 30.0,
+                ry + 3.0,
+                IC_INVITE,
+                Action::Invite(player.uuid),
+                true,
+                strings().invite,
+            );
+        }
+    }
     fn draw_group_create(&self, out: &mut Out<'_>, x: f32, top: f32, w: f32, bottom: f32) {
         out.settings_card([x, top, w, 148.0], strings().new_group);
         let ix = x + 8.0;
@@ -197,11 +284,10 @@ impl Menu {
             1 => (strings().kind_open, strings().kind_open_desc),
             _ => (strings().kind_isolated, strings().kind_isolated_desc),
         };
-        out.button(
+        out.combobox(
             [ix, top + 106.0, iw, 16.0],
-            &format!("\u{2039} {} \u{203A}", fmt(strings().type_label, &[kind])),
-            Action::Kind,
-            None,
+            kind,
+            Action::OpenCombo(ComboKind::GroupKind),
         );
         out.text(&out.fit(description, iw), [ix, top + 128.0], INK_SOFT);
         if let Some((message, rgb)) = &self.message {

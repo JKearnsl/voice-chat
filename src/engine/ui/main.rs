@@ -1,6 +1,6 @@
 use super::widgets::*;
 use super::{Action, Menu, Out, Screen, View};
-use crate::i18n::strings;
+use crate::i18n::{fmt, strings};
 use crate::net::Mode;
 
 impl Menu {
@@ -23,7 +23,7 @@ impl Menu {
 
         let s = &view.settings;
         let in_group = view.groups.iter().any(|g| g.ours);
-        let n = 6.0;
+        let n = if view.recording_allowed { 7.0 } else { 6.0 };
         let gap = 4.0;
         let row_w = n * 24.0 + (n - 1.0) * gap;
         let sx = x0 + (w - row_w) / 2.0;
@@ -90,5 +90,25 @@ impl Menu {
             in_group,
             strings().groups,
         );
+        if view.recording_allowed {
+            let tooltip = view.recording.map_or_else(
+                || strings().record.to_owned(),
+                |duration| {
+                    let seconds = duration.as_secs();
+                    fmt(
+                        strings().recording,
+                        &[&format!("{:02}:{:02}", seconds / 60, seconds % 60)],
+                    )
+                },
+            );
+            out.icon_square(
+                at(6.0),
+                iy,
+                IC_RECORD,
+                Action::ToggleRecording,
+                view.recording.is_some(),
+                &tooltip,
+            );
+        }
     }
 }

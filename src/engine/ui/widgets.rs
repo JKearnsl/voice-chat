@@ -1,4 +1,4 @@
-use super::{Action, Draw, Widget};
+use super::{Action, Draw, VolumeKey, Widget};
 
 // The designer's panels (their opaque content is the top-left WxH of each
 // 256x256 sheet). The main menu is nine-sliced up to 224x72 so the status
@@ -33,6 +33,8 @@ pub(super) const IC_PLAYER_VOLUME: &str = "voice_chat:gui/icon_player_volume";
 pub(super) const IC_LOCK: &str = "voice_chat:gui/icon_lock";
 pub(super) const IC_JOIN: &str = "voice_chat:gui/icon_join";
 pub(super) const IC_LEAVE: &str = "voice_chat:gui/icon_leave";
+pub(super) const IC_RECORD: &str = "voice_chat:gui/icon_record";
+pub(super) const IC_INVITE: &str = "voice_chat:gui/icon_invite";
 
 // Readable ink on the designer's light-grey panel (no drop shadow).
 pub(super) const INK: u32 = 0x3F_3F3F;
@@ -47,6 +49,7 @@ pub(super) const CARD_LINE: u32 = 0xFFA0_A0A0;
 pub(super) const CARD_LIGHT: u32 = 0x80FF_FFFF;
 pub(super) const KEY_BG: u32 = 0xFFD6_D6D6;
 pub(super) const KEY_OUT: u32 = 0xFF55_5555;
+const KEY_INK_OFF: u32 = 0x62_6262;
 
 // The design book's button palette: black outline, grey face, white/dark bevel.
 pub(super) const BTN_OUT: u32 = 0xFF00_0000;
@@ -103,8 +106,19 @@ impl Out<'_> {
     pub(super) fn width(&self, text: &str) -> f32 {
         (self.measure)(text)
     }
-    pub(super) fn sprite(&mut self, name: &'static str, src: [f32; 4], dst: [f32; 4]) {
-        self.draws.push(Draw::Sprite { name, src, dst });
+    pub(super) fn sprite(&mut self, name: impl Into<String>, src: [f32; 4], dst: [f32; 4]) {
+        self.draws.push(Draw::Sprite {
+            name: name.into(),
+            src,
+            dst,
+        });
+    }
+    /// A player's face from the game's skin atlas; the fallback icon stays
+    /// visible when the sprite is not in the atlas yet.
+    pub(super) fn player_head(&mut self, skin: Option<&str>, dst: [f32; 4]) {
+        let Some(skin) = skin else { return };
+        self.sprite(skin, [8.0, 8.0, 8.0, 8.0], dst);
+        self.sprite(skin, [40.0, 8.0, 8.0, 8.0], dst);
     }
     /// Nine-slice `name` into `dst`: corners stay 1:1, edges and centre
     /// stretch, so a panel keeps its bevel and rivets at any size.
@@ -305,14 +319,24 @@ impl Out<'_> {
         self.text(text, [x, y], TITLE_INK);
     }
     pub(super) fn settings_card(&mut self, rect: [f32; 4], title: &str) {
+        self.card(rect, title, false);
+    }
+
+    pub(super) fn compact_card(&mut self, rect: [f32; 4], title: &str) {
+        self.card(rect, title, true);
+    }
+
+    fn card(&mut self, rect: [f32; 4], title: &str, compact: bool) {
         let [x, y, w, h] = rect;
+        let head = if compact { 12.0 } else { 16.0 };
         self.fill(rect, CARD_OUT);
         self.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], CARD_BG);
-        self.fill([x + 1.0, y + 1.0, w - 2.0, 14.0], CARD_HEAD);
+        self.fill([x + 1.0, y + 1.0, w - 2.0, head - 2.0], CARD_HEAD);
         self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], CARD_LIGHT);
-        self.fill([x + 1.0, y + 15.0, w - 2.0, 1.0], CARD_LINE);
-        self.fill([x + 1.0, y + 16.0, w - 2.0, 1.0], CARD_LIGHT);
-        self.text(title, [x + 6.0, y + 5.0], TITLE_INK);
+        self.fill([x + 1.0, y + head - 1.0, w - 2.0, 1.0], CARD_LINE);
+        self.fill([x + 1.0, y + head, w - 2.0, 1.0], CARD_LIGHT);
+        let title_y = y + ((head - 8.0) / 2.0).floor() + 1.0;
+        self.text(title, [x + 6.0, title_y], TITLE_INK);
     }
 
     pub(super) fn key_cap(
@@ -322,51 +346,130 @@ impl Out<'_> {
         max_w: f32,
         label: &str,
         bound: bool,
+        compact: bool,
     ) -> f32 {
-        let w = (self.width(label) + 10.0).clamp(26.0, max_w);
+        let w = (self.width(label) + 8.0).clamp(24.0, max_w);
         let x = right - w;
-        self.fill([x, y - 2.0, w, 12.0], KEY_OUT);
-        self.fill(
-            [x + 1.0, y - 1.0, w - 2.0, 10.0],
-            if bound { KEY_BG } else { CARD_BG },
-        );
+        let (top, height) = if compact {
+            (y - 1.0, 10.0)
+        } else {
+            (y - 2.0, 12.0)
+        };
+        self.fill([x, top, w, height], KEY_OUT);
+        self.fill([x + 1.0, top + 1.0, w - 2.0, height - 2.0], KEY_BG);
         let label = self.fit(label, w - 6.0);
         let tw = self.width(&label);
         self.text(
             &label,
             [x + (w - tw) / 2.0, y],
-            if bound { INK } else { INK_FAINT },
+            if bound { INK } else { KEY_INK_OFF },
         );
         w
     }
-    /// `label  [current device ▾]` – the face opens the device list below it.
-    pub(super) fn device_picker(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        label: &str,
-        name: &str,
-        open: Action,
-    ) {
-        self.text(label, [x, y + 3.0], INK);
-        let nx = x + 88.0;
-        let nw = w - 88.0;
-        let rect = [nx, y, nw, 14.0];
+    /// A closed combobox face: bevelled button with the current value and a chevron.
+    pub(super) fn combobox(&mut self, rect: [f32; 4], value: &str, action: Action) {
+        let [x, y, w, h] = rect;
         let hover = inside(rect, self.mouse);
         self.fill(rect, BTN_OUT);
         self.fill(
-            [nx + 1.0, y + 1.0, nw - 2.0, 12.0],
+            [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
             if hover { BTN_FACE_HOVER } else { BTN_FACE },
         );
-        self.fill([nx + 1.0, y + 1.0, nw - 2.0, 1.0], BTN_TOP);
-        self.fill([nx + 1.0, y + 12.0, nw - 2.0, 1.0], BTN_BOT);
-        self.text_sh(&self.fit(name, nw - 16.0), [nx + 3.0, y + 3.0], BTN_INK);
-        self.text_sh("\u{25BC}", [nx + nw - 10.0, y + 3.0], BTN_INK);
-        self.widgets.push(Widget { rect, action: open });
+        self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], BTN_TOP);
+        self.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], BTN_BOT);
+        let label = self.fit(value, w - 16.0);
+        self.text_sh(&label, [x + 3.0, y + (h - 8.0) / 2.0], BTN_INK);
+        self.text_sh("\u{25BC}", [x + w - 10.0, y + (h - 8.0) / 2.0], BTN_INK);
+        self.widgets.push(Widget { rect, action });
     }
-    /// The full VU strip sits under a smooth dark veil driven by the live
-    /// microphone level. The vanilla slider handle marks the threshold.
+
+    /// `label  [current value ▾]` with the label fitted into its column.
+    pub(super) fn combobox_row(
+        &mut self,
+        rect: [f32; 4],
+        label_w: f32,
+        label: &str,
+        value: &str,
+        action: Action,
+    ) {
+        let [x, y, w, h] = rect;
+        let label = self.fit(label, label_w - 4.0);
+        self.text(&label, [x, y + (h - 8.0) / 2.0], INK);
+        self.combobox([x + label_w, y, w - label_w, h], value, action);
+    }
+
+    /// `label  [current device ▾]` – the face opens the device list below it.
+    pub(super) fn device_picker(&mut self, rect: [f32; 4], label: &str, name: &str, open: Action) {
+        self.combobox_row(rect, 88.0, label, name, open);
+    }
+
+    /// The open combobox list under its face. `current` and `pick` use the
+    /// entry indices; scrolling is clamped to the visible window.
+    pub(super) fn combo_popup(
+        &mut self,
+        anchor: [f32; 4],
+        entries: &[String],
+        current: Option<usize>,
+        scroll: usize,
+        pick: impl Fn(usize) -> Action,
+        scroll_action: impl Fn(i32) -> Action,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        const ROW: f32 = 14.0;
+        const VISIBLE: usize = 6;
+        let [ax, ay, aw, ah] = anchor;
+        let visible = entries.len().min(VISIBLE);
+        let scroll = scroll.min(entries.len().saturating_sub(visible));
+        let h = visible as f32 * ROW + 2.0;
+        let (x, y, w) = (ax, ay + ah, aw);
+        self.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 0xFF10_1014);
+        self.fill([x, y, w, h], 0xF01E_1E22);
+        let scroller = entries.len() > visible;
+        let row_w = if scroller { w - 10.0 } else { w };
+        for (offset, label) in entries.iter().skip(scroll).take(visible).enumerate() {
+            let index = scroll + offset;
+            let ry = y + 1.0 + offset as f32 * ROW;
+            let row = [x, ry, row_w, ROW];
+            if inside(row, self.mouse) {
+                self.fill(row, 0xFF3E_3E46);
+            }
+            if current == Some(index) {
+                self.fill([x, ry, 2.0, ROW], 0xFF4A_B64E);
+            }
+            let label = self.fit(label, row_w - 10.0);
+            self.text_sh(&label, [x + 5.0, ry + 3.0], 0xFFFF_FFFF);
+            self.widgets.push(Widget {
+                rect: row,
+                action: pick(index),
+            });
+        }
+        if scroller {
+            self.drop_arrow(x + w - 10.0, y + 1.0, "\u{25B2}", scroll_action(-1));
+            self.drop_arrow(x + w - 10.0, y + h - 10.0, "\u{25BC}", scroll_action(1));
+        }
+    }
+    pub(super) fn toggle(&mut self, rect: [f32; 4], label: &str, value: &str, action: Action) {
+        let [x, y, w, h] = rect;
+        let hover = inside(rect, self.mouse);
+        self.fill(rect, BTN_OUT);
+        self.fill(
+            [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
+            if hover { BTN_FACE_HOVER } else { BTN_FACE },
+        );
+        self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], BTN_TOP);
+        self.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], BTN_BOT);
+        let value_w = self.width(value);
+        self.text_sh(
+            &self.fit(label, w - value_w - 12.0),
+            [x + 4.0, y + 3.0],
+            BTN_INK,
+        );
+        self.text_sh(value, [x + w - value_w - 4.0, y + 3.0], BTN_INK);
+        self.widgets.push(Widget { rect, action });
+    }
+
     pub(super) fn vu_meter(
         &mut self,
         x: f32,
@@ -376,43 +479,74 @@ impl Out<'_> {
         threshold: i32,
         dragging: bool,
     ) {
+        let level = (level_db + 80.0) / 80.0;
+        let threshold = (threshold + 80) as f32 / 80.0;
+        self.meter([x, y, w, 10.0], level, Some(threshold), true, dragging);
+    }
+
+    pub(super) fn speech_meter(&mut self, x: f32, y: f32, w: f32, probability: f32) {
+        self.meter(
+            [x, y, w, 10.0],
+            probability,
+            Some(crate::net::SPEECH_THRESHOLD),
+            false,
+            false,
+        );
+    }
+
+    fn meter(
+        &mut self,
+        rect: [f32; 4],
+        level: f32,
+        threshold: Option<f32>,
+        interactive: bool,
+        dragging: bool,
+    ) {
+        let [x, y, w, _] = rect;
         let (dx, dy, dw, dh) = (x + 1.0, y + 1.0, w - 2.0, 8.0);
-        let rect = [x, y, w, 10.0];
         self.fill(rect, VU_FRAME);
         self.fill([dx, dy, dw, dh], VU_BG);
         self.sprite(TRACK, [0.0, 0.0, 226.0, 18.0], [dx, dy, dw, dh]);
 
-        let level = ((level_db + 80.0) / 80.0).clamp(0.0, 1.0);
-        let vx = dx + level * dw;
+        let vx = dx + level.clamp(0.0, 1.0) * dw;
         if vx < dx + dw {
             self.fill([vx, dy, dx + dw - vx, dh], 0x8010_1014);
         }
 
-        let thr = ((threshold + 80) as f32 / 80.0).clamp(0.0, 1.0);
-        let kx = x + thr * (w - 8.0);
-        let hover = dragging || inside(rect, self.mouse);
-        let handle_y = y - 3.0;
-        self.fill([kx, handle_y, 8.0, 16.0], BTN_OUT);
-        self.fill(
-            [kx + 1.0, handle_y + 1.0, 6.0, 14.0],
-            if hover { BTN_FACE_HOVER } else { BTN_FACE },
-        );
-        self.sprite(
-            if hover {
-                SLIDER_HANDLE_HOVER
-            } else {
-                SLIDER_HANDLE
-            },
-            [0.0, 0.0, 8.0, 20.0],
-            [kx, handle_y, 8.0, 16.0],
-        );
-        self.widgets.push(Widget {
-            rect,
-            action: Action::ThresholdAt(0.0),
-        });
+        if let Some(threshold) = threshold {
+            let kx = x + threshold.clamp(0.0, 1.0) * (w - 8.0);
+            let hover = interactive && (dragging || inside(rect, self.mouse));
+            let handle_y = y - 3.0;
+            self.fill([kx, handle_y, 8.0, 16.0], BTN_OUT);
+            self.fill(
+                [kx + 1.0, handle_y + 1.0, 6.0, 14.0],
+                if hover { BTN_FACE_HOVER } else { BTN_FACE },
+            );
+            self.sprite(
+                if hover {
+                    SLIDER_HANDLE_HOVER
+                } else {
+                    SLIDER_HANDLE
+                },
+                [0.0, 0.0, 8.0, 20.0],
+                [kx, handle_y, 8.0, 16.0],
+            );
+        }
+        if interactive {
+            self.widgets.push(Widget {
+                rect,
+                action: Action::ThresholdAt(0.0),
+            });
+        }
     }
 
-    pub(super) fn volume_slider(&mut self, rect: [f32; 4], uuid: u128, value: u32, dragging: bool) {
+    pub(super) fn volume_slider(
+        &mut self,
+        rect: [f32; 4],
+        key: VolumeKey,
+        value: u32,
+        dragging: bool,
+    ) {
         let [x, y, w, h] = rect;
         let fraction = value.min(200) as f32 / 200.0;
         let track_y = y + (h - 6.0) / 2.0;
@@ -431,10 +565,11 @@ impl Out<'_> {
         );
         self.fill([kx + 1.0, y + 1.0, 6.0, 1.0], BTN_TOP);
         self.fill([kx + 1.0, y + h - 2.0, 6.0, 1.0], BTN_BOT);
-        self.widgets.push(Widget {
-            rect,
-            action: Action::PlayerVolume(uuid, value),
-        });
+        let action = match key {
+            VolumeKey::Source(uuid) => Action::PlayerVolume(uuid, value),
+            VolumeKey::Category(id) => Action::CategoryVolume(id, value),
+        };
+        self.widgets.push(Widget { rect, action });
     }
 
     /// A small ▲/▼ button at the side of an open device list.

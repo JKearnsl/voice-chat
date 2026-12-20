@@ -16,9 +16,17 @@ mod zh_cn;
 pub struct Strings {
     pub activation: &'static str,
     pub activation_level: &'static str,
+    pub activation_method: &'static str,
+    pub advanced: &'static str,
+    pub output_buffer: &'static str,
+    pub output_buffer_hint: &'static str,
+    pub reorder_packets: &'static str,
+    pub spatial_audio: &'static str,
+    pub reduced: &'static str,
     pub asking_server: &'static str,
     pub audio_player: &'static str,
     pub automatic: &'static str,
+    pub auto_gain: &'static str,
     pub available_groups: &'static str,
     pub back: &'static str,
     pub cancel: &'static str,
@@ -46,6 +54,11 @@ pub struct Strings {
     pub hud_voice: &'static str,
     pub hud_with: &'static str,
     pub in_group: &'static str,
+    pub invite: &'static str,
+    pub invite_search: &'static str,
+    pub invite_sending: &'static str,
+    pub no_players_to_invite: &'static str,
+    pub no_matching_players: &'static str,
     pub join: &'static str,
     pub joined_group: &'static str,
     pub joined_named: &'static str,
@@ -73,6 +86,7 @@ pub struct Strings {
     pub no_matching_sources: &'static str,
     pub no_voice_server: &'static str,
     pub nobody: &'static str,
+    pub noise_suppression: &'static str,
     pub not_bound: &'static str,
     pub not_connected: &'static str,
     pub not_on_server: &'static str,
@@ -86,19 +100,47 @@ pub struct Strings {
     pub proto_auto: &'static str,
     pub protocol: &'static str,
     pub push_to_talk: &'static str,
+    pub record: &'static str,
+    pub recording: &'static str,
+    pub recording_failed: &'static str,
+    pub recording_open: &'static str,
+    pub recording_saved: &'static str,
+    pub recording_started: &'static str,
+    pub recording_unavailable: &'static str,
     pub search_audio_sources: &'static str,
+    pub server_accept_invite: &'static str,
+    pub server_accept_invite_hover: &'static str,
+    pub server_client_not_connected: &'static str,
+    pub server_group_does_not_exist: &'static str,
+    pub server_group_name_not_unique: &'static str,
+    pub server_groups_disabled: &'static str,
+    pub server_incompatible_version: &'static str,
+    pub server_invite: &'static str,
+    pub server_invite_successful: &'static str,
+    pub server_join_successful: &'static str,
+    pub server_leave_successful: &'static str,
+    pub server_no_group_permission: &'static str,
+    pub server_not_in_group: &'static str,
+    pub server_player_no_voicechat: &'static str,
+    pub server_recording_disabled: &'static str,
+    pub server_voice_chat_unavailable: &'static str,
+    pub server_wrong_password: &'static str,
     pub settings: &'static str,
     pub speakers: &'static str,
+    pub speech: &'static str,
+    pub speech_probability: &'static str,
     pub spk_error: &'static str,
+    pub start: &'static str,
     pub status_on_screen: &'static str,
+    pub stop: &'static str,
     pub talking: &'static str,
+    pub threshold: &'static str,
     pub tip_mic_off: &'static str,
     pub tip_mic_on: &'static str,
     pub tip_mode_ptt: &'static str,
     pub tip_mode_voice: &'static str,
     pub tip_voice_off: &'static str,
     pub tip_voice_on: &'static str,
-    pub type_label: &'static str,
     pub type_name_first: &'static str,
     pub type_password_first: &'static str,
     pub voice_activation: &'static str,
@@ -147,17 +189,73 @@ pub fn strings() -> &'static Strings {
     LANGUAGE.with(Cell::get)
 }
 
-pub fn game_translation(key: &str) -> Option<String> {
-    let strings = strings();
-    let text = match key {
+const GAME_KEYS: [&str; 9] = [
+    "voice_chat.hk_disable",
+    "voice_chat.hk_settings",
+    "voice_chat.hk_groups",
+    "voice_chat.hk_volumes",
+    "voice_chat.hk_hud",
+    "voice_chat.hk_menu",
+    "voice_chat.hk_mute",
+    "voice_chat.hk_ptt",
+    "voice_chat.hk_whisper",
+];
+
+fn game_text(strings: &Strings, key: &str) -> Option<&'static str> {
+    Some(match key {
         "voice_chat.hk_disable" => strings.hk_disable,
+        "voice_chat.hk_settings" => strings.settings,
+        "voice_chat.hk_groups" => strings.groups,
+        "voice_chat.hk_volumes" => strings.player_volumes,
+        "voice_chat.hk_hud" => strings.status_on_screen,
         "voice_chat.hk_menu" => strings.hk_menu,
         "voice_chat.hk_mute" => strings.hk_mute,
         "voice_chat.hk_ptt" => strings.hk_ptt,
         "voice_chat.hk_whisper" => strings.hk_whisper,
         _ => return None,
-    };
-    Some(text.to_owned())
+    })
+}
+
+pub fn game_translation(key: &str) -> Option<String> {
+    game_text(strings(), key).map(str::to_owned)
+}
+
+pub fn game_translations() -> Vec<(&'static str, Vec<(String, String)>)> {
+    LANGUAGES
+        .iter()
+        .map(|(code, strings)| {
+            let entries = GAME_KEYS
+                .iter()
+                .filter_map(|key| Some(((*key).to_owned(), game_text(strings, key)?.to_owned())))
+                .collect();
+            (*code, entries)
+        })
+        .collect()
+}
+
+/// A server-sent Simple Voice Chat chat template in the current language.
+pub fn server_chat(key: &str) -> Option<&'static str> {
+    let strings = strings();
+    Some(match key {
+        "message.voicechat.accept_invite" => strings.server_accept_invite,
+        "message.voicechat.accept_invite.hover" => strings.server_accept_invite_hover,
+        "message.voicechat.client_not_connected" => strings.server_client_not_connected,
+        "message.voicechat.group_does_not_exist" => strings.server_group_does_not_exist,
+        "message.voicechat.group_name_not_unique" => strings.server_group_name_not_unique,
+        "message.voicechat.groups_disabled" => strings.server_groups_disabled,
+        "message.voicechat.incompatible_version" => strings.server_incompatible_version,
+        "message.voicechat.invite" => strings.server_invite,
+        "message.voicechat.invite_successful" => strings.server_invite_successful,
+        "message.voicechat.join_successful" => strings.server_join_successful,
+        "message.voicechat.leave_successful" => strings.server_leave_successful,
+        "message.voicechat.no_group_permission" => strings.server_no_group_permission,
+        "message.voicechat.not_in_group" => strings.server_not_in_group,
+        "message.voicechat.player_no_voicechat" => strings.server_player_no_voicechat,
+        "message.voicechat.recording_disabled" => strings.server_recording_disabled,
+        "message.voicechat.voice_chat_unavailable" => strings.server_voice_chat_unavailable,
+        "message.voicechat.wrong_password" => strings.server_wrong_password,
+        _ => return None,
+    })
 }
 
 pub fn fmt<S: AsRef<str>>(template: &str, args: &[S]) -> String {
@@ -211,6 +309,13 @@ mod tests {
             Some("Рация (зажать)")
         );
         assert_eq!(game_translation("options.key.sneak"), None);
+        let translations = game_translations();
+        assert_eq!(translations.len(), LANGUAGES.len());
+        assert!(
+            translations
+                .iter()
+                .all(|(_, entries)| entries.len() == GAME_KEYS.len())
+        );
         set_language("en_us");
     }
 }

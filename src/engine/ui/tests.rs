@@ -6,7 +6,14 @@ fn view() -> View {
         status: ("Connected".into(), 0x55FF55),
         settings: Settings::default(),
         level_db: -30.0,
+        speech: 0.0,
+        mic_test: false,
+        speaker_test: false,
         connected: true,
+        recording_allowed: false,
+        recording: None,
+        can_invite: false,
+        invite_players: Vec::new(),
         groups_enabled: true,
         groups: vec![
             GroupRow {
@@ -30,12 +37,21 @@ fn view() -> View {
             ("voice_chat.hk_whisper".into(), "not bound".into()),
             ("voice_chat.hk_mute".into(), "J".into()),
             ("voice_chat.hk_disable".into(), "K".into()),
+            ("voice_chat.hk_settings".into(), "F6".into()),
+            ("voice_chat.hk_groups".into(), "F7".into()),
+            ("voice_chat.hk_volumes".into(), "F8".into()),
+            ("voice_chat.hk_hud".into(), "F9".into()),
         ],
         devices: (vec!["USB Mic".into()], vec!["HDMI Out".into()]),
         volume_sources: vec![
             VolumeRow {
                 uuid: 10,
+                category: None,
                 name: "Alex".into(),
+                description: None,
+                icon: None,
+                skin: Some("skins/alex".into()),
+                indented: false,
                 volume: 100,
                 speaking: true,
                 activity: 4,
@@ -43,7 +59,12 @@ fn view() -> View {
             },
             VolumeRow {
                 uuid: 11,
+                category: None,
                 name: "Audio player · 000000ff".into(),
+                description: None,
+                icon: None,
+                skin: None,
+                indented: false,
                 volume: 70,
                 speaking: false,
                 activity: 0,
@@ -110,7 +131,7 @@ fn main_menu_and_sub_screens() {
     // Settings screen: the sub panel, the device sections, the VU strip
     // and the hotkeys. The strip reports the pointer's handle position.
     m.act(Action::Open(Screen::Settings));
-    let sd = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
+    let sd = m.draw(&view(), [480.0, 320.0], [0.0, 0.0], &measure);
     assert!(
         sd.iter()
             .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == PANEL_SUB.0))
@@ -132,7 +153,7 @@ fn main_menu_and_sub_screens() {
     assert!(
         m.widgets
             .iter()
-            .any(|w| w.action == Action::OpenDrop { input: true })
+            .any(|w| w.action == Action::OpenCombo(ComboKind::InputDevice))
     );
     let track = m.hit_rect(&Action::ThresholdAt(0.0)).unwrap();
     assert_eq!(
@@ -158,7 +179,13 @@ fn main_menu_and_sub_screens() {
     assert_eq!(m.hit(join), Some(Action::Join(1)));
 
     m.act(Action::Open(Screen::Volumes));
-    let volumes = texts(&m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure));
+    let volume_draws = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
+    assert!(
+        volume_draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if name == "skins/alex"))
+    );
+    let volumes = texts(&volume_draws);
     for want in [
         "Player volumes",
         "Alex",
@@ -197,7 +224,12 @@ fn main_menu_and_sub_screens() {
     for i in 2..14 {
         many.volume_sources.push(VolumeRow {
             uuid: i,
+            category: None,
             name: format!("Source {i}"),
+            description: None,
+            icon: None,
+            skin: None,
+            indented: false,
             volume: 100,
             speaking: false,
             activity: 0,
@@ -255,7 +287,7 @@ fn volume_search_filters_immediately() {
 fn settings_cards_fit_regular_and_compact_screens() {
     crate::i18n::set_language("en_us");
     let measure = |t: &str| t.len() as f32 * 6.0;
-    for (screen_h, panel_h, gap) in [(270.0, 263.0, 3.0), (240.0, 235.0, 5.0)] {
+    for (screen_h, panel_h, gap) in [(320.0, 314.0, 4.0), (240.0, 240.0, 2.0)] {
         let mut m = Menu::default();
         m.open(Some('v'));
         m.screen = Screen::Settings;
@@ -272,13 +304,34 @@ fn settings_cards_fit_regular_and_compact_screens() {
         let panel_top = (screen_h - panel_h) / 2.0;
         let panel_bottom = panel_top + panel_h;
         assert!(cards[0][1] >= panel_top + 22.0);
-        assert!(cards[2][1] + cards[2][3] <= panel_bottom);
+        assert!(cards[2][1] + cards[2][3] <= panel_bottom - SUB_BORDER);
         for pair in cards.windows(2) {
             assert_eq!(pair[1][1] - pair[0][1] - pair[0][3], gap);
         }
         for widget in &m.widgets {
-            assert!(widget.rect[1] >= panel_top && widget.rect[1] + widget.rect[3] <= panel_bottom);
+            assert!(
+                widget.rect[1] >= panel_top
+                    && widget.rect[1] + widget.rect[3] <= panel_bottom - SUB_BORDER
+            );
         }
+        let noise = m.hit_rect(&Action::ToggleNoise).unwrap();
+        let method = m
+            .hit_rect(&Action::OpenCombo(ComboKind::Activation))
+            .unwrap();
+        let track = m.hit_rect(&Action::ThresholdAt(0.0)).unwrap();
+        assert!(
+            noise[1] + noise[3] < method[1],
+            "toggle row touches the method row"
+        );
+        assert!(
+            method[1] + method[3] < track[1],
+            "method row touches the meter"
+        );
+        assert!(
+            method[2] <= 112.0,
+            "method combobox is too wide: {}",
+            method[2]
+        );
     }
 }
 
@@ -349,13 +402,15 @@ fn group_list_and_create_form_fit_and_navigate() {
         );
     }
     assert!(m.widgets.iter().any(|w| w.action == Action::Create));
-    m.act(Action::Kind);
+    m.act(Action::OpenCombo(ComboKind::GroupKind));
+    assert_eq!(m.act(Action::PickGroupKind(1)), None);
     let open = texts(&m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure));
     assert!(
         open.iter()
             .any(|t| t == "Nearby players and the group hear each other.")
     );
-    m.act(Action::Kind);
+    m.act(Action::OpenCombo(ComboKind::GroupKind));
+    assert_eq!(m.act(Action::PickGroupKind(2)), None);
     let isolated = texts(&m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure));
     assert!(
         isolated
@@ -431,6 +486,139 @@ fn vu_meter_layers_full_track_veil_and_vanilla_handle() {
 }
 
 #[test]
+fn speech_mode_shows_probability_without_a_draggable_threshold() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = Screen::Settings;
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut speech = view();
+    speech.settings.activation = crate::Activation::Speech;
+    speech.settings.auto_gain = true;
+    speech.speech = 0.75;
+    speech.mic_test = true;
+    speech.speaker_test = true;
+
+    let draws = m.draw(&speech, [480.0, 320.0], [0.0, 0.0], &measure);
+    let labels = texts(&draws);
+    assert!(labels.iter().any(|text| text == "Speech probability"));
+    assert!(labels.iter().any(|text| text == "75%"));
+    assert!(labels.iter().any(|text| text == "Automatic"));
+    assert_eq!(labels.iter().filter(|text| *text == "Stop").count(), 2);
+    assert!(m.hit_rect(&Action::ThresholdAt(0.0)).is_none());
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == SLIDER_HANDLE))
+    );
+}
+
+#[test]
+fn advanced_audio_settings_explain_latency_and_expose_all_controls() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.act(Action::Open(Screen::Advanced));
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let draws = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
+    let labels = texts(&draws);
+    for expected in [
+        "Advanced",
+        "Output buffer",
+        "60 ms",
+        "More buffering adds latency but smooths jitter.",
+        "Reorder packets",
+        "Spatial audio",
+    ] {
+        assert!(
+            labels.iter().any(|text| text == expected),
+            "{expected}: {labels:?}"
+        );
+    }
+    assert!(m.hit_rect(&Action::OutputBuffer(1)).is_some());
+    assert!(m.hit_rect(&Action::TogglePacketBuffering).is_some());
+    assert!(m.hit_rect(&Action::OpenCombo(ComboKind::Spatial)).is_some());
+}
+
+#[test]
+fn recording_control_is_permission_gated_and_shows_duration() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut recording = view();
+    m.draw(&recording, [480.0, 270.0], [0.0, 0.0], &measure);
+    assert!(m.hit_rect(&Action::ToggleRecording).is_none());
+
+    recording.recording_allowed = true;
+    recording.recording = Some(std::time::Duration::from_secs(61));
+    m.draw(&recording, [480.0, 270.0], [0.0, 0.0], &measure);
+    let button = m.hit_rect(&Action::ToggleRecording).unwrap();
+    let draws = m.draw(
+        &recording,
+        [480.0, 270.0],
+        [button[0] + 2.0, button[1] + 2.0],
+        &measure,
+    );
+    assert!(texts(&draws).iter().any(|text| text == "Recording · 01:01"));
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == IC_RECORD))
+    );
+}
+
+#[test]
+fn invite_list_uses_the_sunken_list_style() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = Screen::Invite;
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut invite = view();
+    invite.invite_players = vec![
+        InviteRow {
+            uuid: 11,
+            name: "Alex".into(),
+            skin: Some("skins/alex".into()),
+        },
+        InviteRow {
+            uuid: 12,
+            name: "Bob".into(),
+            skin: None,
+        },
+    ];
+    let draws = m.draw(&invite, [480.0, 270.0], [-1.0, -1.0], &measure);
+    let labels = texts(&draws);
+    assert!(labels.iter().any(|t| t == "Alex"), "{labels:?}");
+    assert!(labels.iter().any(|t| t == "Bob"), "{labels:?}");
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Fill(_, colour) if *colour == 0xF018_181C))
+    );
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if *name == IC_PLAYER_VOLUME))
+    );
+    assert!(
+        draws
+            .iter()
+            .any(|d| matches!(d, Draw::Sprite { name, .. } if name == "skins/alex"))
+    );
+    assert!(m.hit_rect(&Action::Invite(11)).is_some());
+    assert!(m.hit_rect(&Action::Invite(12)).is_some());
+
+    invite.invite_players.clear();
+    let empty = texts(&m.draw(&invite, [480.0, 270.0], [-1.0, -1.0], &measure));
+    assert!(
+        empty.iter().any(|t| t == "No players to invite"),
+        "{empty:?}"
+    );
+}
+
+#[test]
 fn device_dropdown_lists_and_picks() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
@@ -440,8 +628,8 @@ fn device_dropdown_lists_and_picks() {
     let v = view();
     m.draw(&v, [480.0, 270.0], [-1.0, -1.0], &measure);
     // Opening the microphone picker shows the default and the devices.
-    assert_eq!(m.act(Action::OpenDrop { input: true }), None);
-    assert!(m.dropdown.is_some());
+    assert_eq!(m.act(Action::OpenCombo(ComboKind::InputDevice)), None);
+    assert!(m.combo.is_some());
     let d = texts(&m.draw(&v, [480.0, 270.0], [-1.0, -1.0], &measure));
     assert!(d.iter().any(|x| x == "USB Mic"), "{d:?}");
     // Picking a device closes the list and hands the choice to the session.
@@ -451,11 +639,11 @@ fn device_dropdown_lists_and_picks() {
     };
     assert_eq!(m.hit(centre(&m, &pick)), Some(pick.clone()));
     assert_eq!(m.act(pick.clone()), Some(pick));
-    assert!(m.dropdown.is_none());
+    assert!(m.combo.is_none());
     // Escape closes the list before it leaves the screen.
-    m.act(Action::OpenDrop { input: true });
+    m.act(Action::OpenCombo(ComboKind::InputDevice));
     assert_eq!(m.key("key.keyboard.escape", false), None);
-    assert!(m.dropdown.is_none());
+    assert!(m.combo.is_none());
     assert_eq!(m.screen, Screen::Settings);
 }
 
@@ -474,6 +662,81 @@ fn hovering_an_icon_shows_a_tooltip() {
         "tooltip missing: {:?}",
         texts(&draws)
     );
+}
+
+#[test]
+fn activation_method_opens_the_shared_combobox() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.act(Action::Open(Screen::Settings));
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let face = m.act(Action::OpenCombo(ComboKind::Activation));
+    assert_eq!(face, None);
+    let draws = m.draw(&view(), [480.0, 320.0], [0.0, 0.0], &measure);
+    assert!(
+        m.widgets
+            .iter()
+            .any(|w| w.action == Action::OpenCombo(ComboKind::Activation))
+    );
+    let labels = texts(&draws);
+    assert!(labels.iter().any(|t| t == "Threshold"), "{labels:?}");
+    assert!(labels.iter().any(|t| t == "Speech"), "{labels:?}");
+    assert!(
+        m.hit_rect(&Action::PickActivation(crate::Activation::Speech))
+            .is_some()
+    );
+    assert_eq!(
+        m.act(Action::PickActivation(crate::Activation::Speech)),
+        Some(Action::PickActivation(crate::Activation::Speech))
+    );
+    assert!(m.combo.is_none());
+}
+
+#[test]
+fn back_returns_to_parent_screens() {
+    crate::i18n::set_language("en_us");
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.act(Action::Open(Screen::Settings));
+    m.act(Action::Open(Screen::Advanced));
+    m.act(Action::Back);
+    assert_eq!(m.screen, Screen::Settings);
+    m.act(Action::Open(Screen::Groups));
+    m.act(Action::Open(Screen::Invite));
+    m.act(Action::Back);
+    assert_eq!(m.screen, Screen::Groups);
+    m.act(Action::Back);
+    assert_eq!(m.screen, Screen::Main);
+}
+
+#[test]
+fn all_hotkeys_are_shown_in_two_columns() {
+    crate::i18n::set_language("en_us");
+    let measure = |t: &str| t.len() as f32 * 6.0;
+    let mut v = view();
+    v.hotkeys = (0..9)
+        .map(|i| (format!("Hotkey {i}"), format!("F{i}")))
+        .collect();
+    for screen_h in [320.0, 240.0] {
+        let mut m = Menu::default();
+        m.open(Some('v'));
+        m.screen = Screen::Settings;
+        let draws = m.draw(&v, [480.0, screen_h], [0.0, 0.0], &measure);
+        let labels = texts(&draws);
+        for i in 0..9 {
+            let what = format!("Hotkey {i}");
+            assert!(
+                labels.iter().any(|t| t == &what),
+                "{what} missing: {labels:?}"
+            );
+        }
+        assert!(
+            draws
+                .iter()
+                .any(|d| matches!(d, Draw::Fill(rect, _) if rect[1] + rect[3] <= screen_h - 8.0))
+        );
+    }
 }
 
 #[test]
@@ -540,7 +803,12 @@ fn dump_menu_json() {
     v.volume_sources = vec![
         VolumeRow {
             uuid: 10,
+            category: None,
             name: "Alice".into(),
+            description: None,
+            icon: None,
+            skin: None,
+            indented: false,
             volume: 125,
             speaking: true,
             activity: 12,
@@ -548,7 +816,12 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 11,
+            category: None,
             name: "Bob".into(),
+            description: None,
+            icon: None,
+            skin: None,
+            indented: false,
             volume: 80,
             speaking: false,
             activity: 8,
@@ -556,7 +829,12 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 12,
+            category: None,
             name: "JKearnsl".into(),
+            description: None,
+            icon: None,
+            skin: None,
+            indented: false,
             volume: 100,
             speaking: false,
             activity: 6,
@@ -564,7 +842,12 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 13,
+            category: None,
             name: "Charlie".into(),
+            description: None,
+            icon: None,
+            skin: None,
+            indented: false,
             volume: 60,
             speaking: false,
             activity: 3,
@@ -572,7 +855,12 @@ fn dump_menu_json() {
         },
         VolumeRow {
             uuid: 14,
+            category: None,
             name: "Audio player · 000000ff".into(),
+            description: None,
+            icon: None,
+            skin: None,
+            indented: false,
             volume: 70,
             speaking: false,
             activity: 1,
@@ -643,7 +931,7 @@ fn typing_a_new_group_and_creating_it() {
         m.char_typed(c);
     }
     assert_eq!((m.name.as_str(), m.password.as_str()), ("Team A", "pw"));
-    m.act(Action::Kind);
+    m.act(Action::PickGroupKind(1));
     assert_eq!(m.kind, 1);
     assert_eq!(m.key("key.keyboard.enter", false), Some(Action::Create));
     assert_eq!(m.key("key.keyboard.escape", false), None);
