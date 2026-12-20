@@ -49,6 +49,7 @@ pub(super) const CARD_LINE: u32 = 0xFFA0_A0A0;
 pub(super) const CARD_LIGHT: u32 = 0x80FF_FFFF;
 pub(super) const KEY_BG: u32 = 0xFFD6_D6D6;
 pub(super) const KEY_OUT: u32 = 0xFF55_5555;
+const KEY_INK_OFF: u32 = 0x62_6262;
 
 // The design book's button palette: black outline, grey face, white/dark bevel.
 pub(super) const BTN_OUT: u32 = 0xFF00_0000;
@@ -345,7 +346,7 @@ impl Out<'_> {
         self.text(
             &label,
             [x + (w - tw) / 2.0, y],
-            if bound { INK } else { INK_SOFT },
+            if bound { INK } else { KEY_INK_OFF },
         );
         w
     }
