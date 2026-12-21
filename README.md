@@ -71,9 +71,10 @@ The local `voice_chat-client.toml` stores audio and interface preferences, selec
 
 - A server running Simple Voice Chat 2.6.x or 2.7.x is required. The protocol version is negotiated automatically for each server.
 - The Simple Voice Chat client mod is not required.
-- The native package must match the Horizon build used by the instance. The current target is declared in `horizon-mod.toml` and validated during the build.
+- The package is portable across Horizon Nightlies while the mod API items it uses stay unchanged. The launcher rebuilds it for a newer build when `uses.json` fits that build, so players do not need a new release for every Nightly.
+- The Horizon build used for building and checking the project is pinned in `horizon-mod.toml`; move the pin intentionally with `cargo horizon-mod update --horizon nightly` when adopting newer APIs.
 
-CI checks Stable Horizon SDK updates and prepares a draft pull request after the test suite and package validation pass.
+CI verifies the pinned build on every change and runs a scheduled compatibility check against the current Nightly.
 
 ## Building from source
 
@@ -92,6 +93,12 @@ cargo horizon-mod build
 ```
 
 The resulting package is written to `target/horizon-mod/voice_chat.hmod`.
+
+To check the package against the current Nightly without moving the pin:
+
+```sh
+cargo horizon-mod fits --build nightly
+```
 
 ## Contributing
 

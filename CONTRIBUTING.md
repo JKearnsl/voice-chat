@@ -15,7 +15,7 @@ Keep discussions respectful and focused on technical evidence.
 - Add or update tests for behavioural changes. Include screenshots for UI changes.
 - Update translations and documentation when the user-facing behaviour changes.
 - Do not commit build output or unrelated files.
-- Verify the pinned Horizon and mixin revisions when changing compatibility code.
+- Verify the pinned Horizon revision and package portability when changing compatibility code.
 
 Run the relevant checks before submitting:
 
