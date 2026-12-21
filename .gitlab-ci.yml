@@ -77,3 +77,10 @@ release:
       when: manual
   script:
     - scripts/ci/release.sh
+  artifacts:
+    when: on_success
+    expire_in: 7 days
+    paths:
+      - target/horizon-mod/voice_chat.hmod
+      - target/horizon-mod/voice_chat.hmod.minisig
+      - target/horizon-mod/native/*/build.log

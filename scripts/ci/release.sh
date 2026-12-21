@@ -50,8 +50,9 @@ rm -f "$signature"
 minisign -S -s "$key_path" -m "$package" -x "$signature" -c "Voice Chat $version package"
 public_key=$(sed -n '2p' minisign.pub)
 [[ -n "$public_key" ]]
-cargo horizon-mod check "$package" --key "$public_key" --signature "$signature" --json |
-    python3 -c 'import json, sys; result = json.load(sys.stdin); assert result.get("ok") and result["report"].get("signed"), result'
+report=$(cargo horizon-mod check "$package" --key "$public_key" --signature "$signature" --json)
+python3 -c 'import json, sys; result = json.load(sys.stdin); assert result.get("ok") and result["report"].get("signed"), result' <<<"$report"
+printf '%s\n' "$report"
 
 sha256=$(sha256sum "$package" | cut -d' ' -f1)
 {
