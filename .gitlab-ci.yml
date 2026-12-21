@@ -17,7 +17,7 @@ default:
     - docker
   before_script:
     - apt-get update -qq
-    - apt-get install -y --no-install-recommends gh python3
+    - apt-get install -y --no-install-recommends gh python3 libasound2-dev pkg-config
     - scripts/ci/setup.sh
   after_script:
     - scripts/ci/github_status.sh "$CI_JOB_STATUS"

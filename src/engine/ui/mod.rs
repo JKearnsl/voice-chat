@@ -30,6 +30,11 @@ pub enum Draw {
         src: [f32; 4],
         dst: [f32; 4],
     },
+    /// A player's skin face by UUID, drawn with the game's player-face renderer.
+    PlayerFace {
+        uuid: u128,
+        dst: [f32; 4],
+    },
 }
 
 /// Which screen of the menu is showing.
@@ -118,7 +123,6 @@ struct ComboState {
 pub struct InviteRow {
     pub uuid: u128,
     pub name: String,
-    pub skin: Option<String>,
 }
 
 /// A group as the menu lists it.
@@ -144,7 +148,7 @@ pub struct VolumeRow {
     pub name: String,
     pub description: Option<String>,
     pub icon: Option<Box<[u32; 256]>>,
-    pub skin: Option<String>,
+    pub head: bool,
     pub indented: bool,
     pub volume: u32,
     pub speaking: bool,

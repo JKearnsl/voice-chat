@@ -113,12 +113,9 @@ impl Out<'_> {
             dst,
         });
     }
-    /// A player's face from the game's skin atlas; the fallback icon stays
-    /// visible when the sprite is not in the atlas yet.
-    pub(super) fn player_head(&mut self, skin: Option<&str>, dst: [f32; 4]) {
-        let Some(skin) = skin else { return };
-        self.sprite(skin, [8.0, 8.0, 8.0, 8.0], dst);
-        self.sprite(skin, [40.0, 8.0, 8.0, 8.0], dst);
+    /// A player's face by UUID; the fallback icon stays visible underneath.
+    pub(super) fn player_head(&mut self, uuid: u128, dst: [f32; 4]) {
+        self.draws.push(Draw::PlayerFace { uuid, dst });
     }
     /// Nine-slice `name` into `dst`: corners stay 1:1, edges and centre
     /// stretch, so a panel keeps its bevel and rivets at any size.

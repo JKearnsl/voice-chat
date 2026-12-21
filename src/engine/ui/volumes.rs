@@ -81,7 +81,9 @@ impl Menu {
             } else {
                 let dst = [x + 5.0 + indent, ry + 3.0, 24.0, 24.0];
                 out.sprite(IC_PLAYER_VOLUME, [0.0, 0.0, 16.0, 16.0], dst);
-                out.player_head(source.skin.as_deref(), dst);
+                if source.head {
+                    out.player_head(source.uuid, dst);
+                }
             }
             if inside(row, out.mouse)
                 && let Some(description) = &source.description

@@ -1,9 +1,6 @@
-use super::session::Session;
 use super::voice;
 use crate::i18n::{fmt, strings};
 use crate::net::Status;
-use crate::proto::PlayerState;
-use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -24,8 +21,6 @@ pub(super) const IC_MUTE: &str = "voice_chat:gui/icon_mute";
 pub(super) const IC_TALKING: &str = "voice_chat:gui/icon_talking";
 pub(super) const IC_WHISPERING: &str = "voice_chat:gui/icon_whispering";
 pub(super) const IC_GROUP: &str = "voice_chat:gui/icon_group";
-pub(super) const IC_OTHER_TALKING: &str = "voice_chat:gui/icon_other_talking";
-pub(super) const IC_OTHER_WHISPERING: &str = "voice_chat:gui/icon_other_whispering";
 
 pub(super) const GREY: u32 = 0xAAAAAA;
 pub(super) const GREEN: u32 = 0x55FF55;
@@ -168,58 +163,4 @@ pub fn hud_heads(limit: usize) -> Vec<Head> {
         heads.sort_by(by_name);
     }
     heads
-}
-
-fn player_icon(
-    session: &Session,
-    talking: &HashMap<u128, (Instant, bool)>,
-    now: Instant,
-    id: u128,
-    player: &PlayerState,
-) -> Option<(&'static str, u32)> {
-    if player.disconnected {
-        Some((IC_DISCONNECTED, RED))
-    } else if player.muted {
-        Some((IC_MUTE, RED))
-    } else if player.disabled {
-        Some((IC_DISABLED, RED))
-    } else if let Some(group) = player.group {
-        session
-            .groups
-            .get(&group)
-            .filter(|g| !g.hidden || session.group == Some(group))?;
-        Some((
-            IC_GROUP,
-            if session.group == Some(group) {
-                GREEN
-            } else {
-                YELLOW
-            },
-        ))
-    } else {
-        let (_, whispering) = talking
-            .get(&id)
-            .filter(|(at, _)| now - *at < Duration::from_secs(2))?;
-        Some((
-            if *whispering {
-                IC_OTHER_WHISPERING
-            } else {
-                IC_OTHER_TALKING
-            },
-            if *whispering { AQUA } else { GREEN },
-        ))
-    }
-}
-
-/// The icon to draw inside a player's name tag, including team formatting.
-pub fn name_tag_icon(text: &str) -> Option<&'static str> {
-    let v = voice();
-    let session = v
-        .session
-        .as_ref()
-        .filter(|s| v.settings.hud && s.secret.is_some())?;
-    let now = Instant::now();
-    let talking = v.shared.talking.lock().unwrap();
-    let (id, player) = session.player_for_name_tag(text)?;
-    player_icon(session, &talking, now, id, player).map(|(icon, _)| icon)
 }

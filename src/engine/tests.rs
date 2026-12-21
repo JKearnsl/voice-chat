@@ -154,8 +154,6 @@ fn shows_other_players_groups() {
         "group action produced a chat message"
     );
 
-    assert_eq!(name_tag_icon("Alex"), Some(IC_GROUP));
-    assert_eq!(name_tag_icon("[Builders] Bea"), Some(IC_GROUP));
     let hud: Vec<String> = hud().into_iter().map(|l| l.text).collect();
     assert!(
         !hud.contains(&"Group: Builders".to_owned()),
@@ -337,7 +335,6 @@ fn group_invites_list_only_eligible_players_and_send_the_svc_command() {
         vec![ui::InviteRow {
             uuid: 0xA,
             name: "Alex".into(),
-            skin: None,
         }]
     );
     voice().menu_action(ui::Action::Invite(0xA));
@@ -413,79 +410,6 @@ fn group_roster_stays_visible_and_prioritises_speakers() {
         "overflow should keep the most active players"
     );
     assert!(heads[0].talking && !heads[1].talking);
-    tick(None, &none);
-}
-
-#[test]
-fn speakers_without_groups_get_voice_icons() {
-    use buf::Writer;
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let none = |_: &str| None;
-    tick(None, &none);
-    tick(Some(world("voice-label.example.net")), &none);
-    let mut secret = Writer::new();
-    secret.raw(&[1; 16]).i32(24454).uuid(0xC).u8(0).i32(1275);
-    secret
-        .raw(&48f64.to_be_bytes())
-        .i32(1000)
-        .bool(true)
-        .utf("127.0.0.1")
-        .bool(false);
-    {
-        let mut v = voice();
-        v.settings.hud = true;
-        let session = v.session.as_mut().unwrap();
-        session.secret = Some(Secret::parse(&secret.finish()).unwrap());
-        session.insert_state(PlayerState {
-            uuid: 0xA,
-            name: "Talker".into(),
-            muted: false,
-            disabled: false,
-            disconnected: false,
-            group: None,
-        });
-        v.shared
-            .players
-            .lock()
-            .unwrap()
-            .insert(0xA, [0.0, 65.62, 10.0]);
-        v.shared
-            .talking
-            .lock()
-            .unwrap()
-            .insert(0xA, (Instant::now(), false));
-    }
-    assert_eq!(name_tag_icon("Talker"), Some(IC_OTHER_TALKING));
-    assert_eq!(name_tag_icon("[Team] Talker"), Some(IC_OTHER_TALKING));
-    assert_eq!(name_tag_icon("Talker2"), None);
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now(), true));
-    assert_eq!(name_tag_icon("Talker"), Some(IC_OTHER_WHISPERING));
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now() - Duration::from_secs(3), false));
-    assert_eq!(name_tag_icon("Talker"), None);
-    for (muted, disabled, disconnected, icon) in [
-        (true, false, false, IC_MUTE),
-        (false, true, false, IC_DISABLED),
-        (false, false, true, IC_DISCONNECTED),
-    ] {
-        {
-            let mut v = voice();
-            let player = v.session.as_mut().unwrap().states.get_mut(&0xA).unwrap();
-            player.muted = muted;
-            player.disabled = disabled;
-            player.disconnected = disconnected;
-        }
-        assert_eq!(name_tag_icon("Talker"), Some(icon));
-    }
     tick(None, &none);
 }
 

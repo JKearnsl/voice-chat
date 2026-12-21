@@ -14,6 +14,9 @@ cargo test --offline
 cargo test --manifest-path src/opus-rs/Cargo.toml --offline
 cargo clippy --offline --all-targets -- -D warnings
 cargo horizon-mod check
+toolchain=$(python3 -c 'import json; print(json.load(open(".horizon/sdk/sdk.json"))["toolchain"]["rust"])')
+rustup which --toolchain "$toolchain" rustc >/dev/null 2>&1 || rustup toolchain install "$toolchain" --profile minimal
+rustup target add wasm32-unknown-unknown --toolchain "$toolchain"
 cargo horizon-mod build
 cargo horizon-mod check target/horizon-mod/voice_chat.hmod --json
 sha256sum target/horizon-mod/voice_chat.hmod

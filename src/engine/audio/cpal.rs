@@ -1,104 +1,20 @@
-//! The sound card: the microphone feeds 48 kHz mono samples to the mic
-//! thread, the speakers pull from the mixer. cpal's streams live on a thread
-//! of their own, as they aren't `Send` everywhere.
+//! cpal sound card backend: input feeds the microphone queue, output pulls the mixer.
+use super::{AudioBackend, AudioStream, Devices, MicQueue, install_backend};
+use crate::engine::mix::{Mixer, Resampler};
+use crate::engine::opus::SAMPLE_RATE;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, Once, mpsc};
+use std::sync::{Arc, Mutex, Once, mpsc};
 use std::time::{Duration, Instant};
-use voice_chat::engine::audio::{AudioBackend, AudioStream, Devices, MicQueue, install_backend};
-use voice_chat::engine::mix::{Mixer, Resampler};
-use voice_chat::engine::opus::SAMPLE_RATE;
 
 type DeviceChoice = (Option<String>, Option<String>);
 
 static BACKEND: CpalBackend = CpalBackend;
+static INSTALL: Once = Once::new();
 
-pub fn ensure_installed() {
-    static INSTALL: Once = Once::new();
+pub(super) fn install() {
     INSTALL.call_once(|| install_backend(&BACKEND));
-}
-
-pub fn send_command(game: &mut crate::game::Game<'_>, command: &str) {
-    game.send_command(command);
-}
-
-static SKIN_REFRESH: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
-
-pub fn face_skin(
-    game: &mut crate::game::Game<'_>,
-    uuid: u128,
-    tab_skins: &mut HashMap<u128, String>,
-) -> String {
-    let own = game.remote.as_ref().is_some_and(|r| r.profile() == uuid);
-    let skin = if own {
-        game.player_model.as_ref().and_then(|m| m.skin.clone())
-    } else {
-        tab_skins.remove(&uuid).or_else(|| {
-            game.remote
-                .as_ref()
-                .and_then(|r| r.player_entity(uuid))
-                .and_then(|id| game.mobs.iter().find(|mob| mob.id == id))
-                .and_then(|mob| mob.skin.clone())
-        })
-    }
-    .unwrap_or_else(|| horizon_client::tab_list::default_skin(uuid).to_owned());
-    game.face_skin(uuid, &skin)
-}
-
-pub fn refresh_player_skins(game: &mut crate::game::Game<'_>) {
-    if !voice_chat::engine::menu_is_open() {
-        return;
-    }
-    let now = Instant::now();
-    {
-        let mut last = SKIN_REFRESH.lock().unwrap();
-        if last.is_some_and(|at| now.duration_since(at) < Duration::from_secs(1)) {
-            return;
-        }
-        *last = Some(now);
-    }
-    let mut tab_skins = game
-        .remote_tab_players()
-        .map(|(players, _, _)| {
-            players
-                .into_iter()
-                .map(|player| (player.uuid, player.skin))
-                .collect::<HashMap<_, _>>()
-        })
-        .unwrap_or_default();
-    let mut skins = HashMap::new();
-    for uuid in voice_chat::engine::player_uuids() {
-        let skin = face_skin(game, uuid, &mut tab_skins);
-        skins.insert(uuid, skin);
-    }
-    voice_chat::engine::set_player_skins(skins);
-}
-
-pub fn notice(game: &mut crate::game::Game<'_>, notice: &voice_chat::engine::ChatNotice) {
-    use horizon_client::text::{ClickEvent, Style, Text};
-    let mut line = Text::literal(&notice.before);
-    if let Some(path) = &notice.link {
-        let mut style = Style::color(0x55FF55);
-        style.click = Some(ClickEvent::OpenFile(path.clone()));
-        style.hover = Some(std::sync::Arc::new(Text::literal(
-            voice_chat::engine::i18n::strings().recording_open,
-        )));
-        line = line.append(Text::styled(format!("[{path}]"), style));
-    }
-    line = line.append(Text::literal(&notice.after));
-    let focused = game.screen == crate::game::Screen::Chat;
-    let ticks = game.visual_ticks();
-    let atlas = &game.gui.atlas;
-    game.ui.chat.add(
-        atlas,
-        line,
-        None,
-        horizon_client::chat::ChatSource::Client,
-        ticks,
-        focused,
-    );
 }
 
 struct CpalBackend;
@@ -194,7 +110,7 @@ impl AudioBackend for CpalBackend {
     }
 
     fn list_devices(&self) -> (Vec<String>, Vec<String>) {
-        list_devices()
+        scan_devices()
     }
 }
 
@@ -293,7 +209,7 @@ fn choose(
 
 /// All input and output device names the OS reports, for the settings screen.
 /// Sorted and deduplicated, capped at 16 each; empty without a sound card.
-pub fn list_devices() -> (Vec<String>, Vec<String>) {
+fn scan_devices() -> (Vec<String>, Vec<String>) {
     let host = cpal::default_host();
     let mut inputs = Vec::new();
     if let Ok(devices) = host.input_devices() {

@@ -72,6 +72,15 @@ impl Voice {
         let activity = self.shared.activity.lock().unwrap().clone();
         let players = self.shared.players.lock().unwrap().clone();
         let listener = *self.shared.listener.lock().unwrap();
+        let known = |uuid: u128| {
+            self.session.as_ref().is_some_and(|session| {
+                session.states.contains_key(&uuid)
+                    || session
+                        .secret
+                        .as_ref()
+                        .is_some_and(|secret| secret.player == uuid)
+            })
+        };
         let mut rows: Vec<_> = names
             .into_iter()
             .map(|(uuid, name)| ui::VolumeRow {
@@ -80,7 +89,7 @@ impl Voice {
                 name,
                 description: None,
                 icon: None,
-                skin: self.skins.get(&uuid).cloned(),
+                head: known(uuid),
                 indented: false,
                 volume: self
                     .settings
@@ -140,7 +149,7 @@ impl Voice {
                         name: category.name.clone(),
                         description: category.description.clone(),
                         icon: category.icon.clone(),
-                        skin: None,
+                        head: false,
                         indented,
                         volume: self
                             .settings
@@ -189,7 +198,6 @@ impl Voice {
                         .map(|player| ui::InviteRow {
                             uuid: player.uuid,
                             name: player.name.clone(),
-                            skin: self.skins.get(&player.uuid).cloned(),
                         })
                         .collect();
                     players.sort_by_cached_key(|player| player.name.to_lowercase());

@@ -5,7 +5,6 @@ use crate::i18n::{self, fmt, strings};
 use crate::mix::Mixer;
 use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status};
 use crate::proto::{self, Group, PlayerState, Secret};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -57,7 +56,6 @@ pub(super) struct Voice {
     pub(super) device_list: Option<(Vec<String>, Vec<String>)>,
     pub(super) devices_scanned: Option<Instant>,
     pub(super) volume_order: Option<Vec<ui::VolumeKey>>,
-    pub(super) skins: HashMap<u128, String>,
     pub(super) mic_test: Option<testing::MicTest>,
     pub(super) speaker_test: Option<Instant>,
 }
@@ -82,30 +80,11 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             device_list: None,
             devices_scanned: None,
             volume_order: None,
-            skins: HashMap::new(),
             mic_test: None,
             speaker_test: None,
         })
     });
     VOICE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub fn player_uuids() -> Vec<u128> {
-    let v = voice();
-    let Some(session) = v.session.as_ref() else {
-        return Vec::new();
-    };
-    let mut uuids: Vec<_> = session.states.keys().copied().collect();
-    if let Some(secret) = &session.secret
-        && !uuids.contains(&secret.player)
-    {
-        uuids.push(secret.player);
-    }
-    uuids
-}
-
-pub fn set_player_skins(skins: HashMap<u128, String>) {
-    voice().skins = skins;
 }
 
 static SOUND_CARD: AtomicBool = AtomicBool::new(true);

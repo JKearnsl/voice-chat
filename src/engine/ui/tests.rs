@@ -50,7 +50,7 @@ fn view() -> View {
                 name: "Alex".into(),
                 description: None,
                 icon: None,
-                skin: Some("skins/alex".into()),
+                head: true,
                 indented: false,
                 volume: 100,
                 speaking: true,
@@ -63,7 +63,7 @@ fn view() -> View {
                 name: "Audio player · 000000ff".into(),
                 description: None,
                 icon: None,
-                skin: None,
+                head: false,
                 indented: false,
                 volume: 70,
                 speaking: false,
@@ -183,7 +183,7 @@ fn main_menu_and_sub_screens() {
     assert!(
         volume_draws
             .iter()
-            .any(|d| matches!(d, Draw::Sprite { name, .. } if name == "skins/alex"))
+            .any(|d| matches!(d, Draw::PlayerFace { uuid: 10, .. }))
     );
     let volumes = texts(&volume_draws);
     for want in [
@@ -228,7 +228,7 @@ fn main_menu_and_sub_screens() {
             name: format!("Source {i}"),
             description: None,
             icon: None,
-            skin: None,
+            head: false,
             indented: false,
             volume: 100,
             speaking: false,
@@ -580,12 +580,10 @@ fn invite_list_uses_the_sunken_list_style() {
         InviteRow {
             uuid: 11,
             name: "Alex".into(),
-            skin: Some("skins/alex".into()),
         },
         InviteRow {
             uuid: 12,
             name: "Bob".into(),
-            skin: None,
         },
     ];
     let draws = m.draw(&invite, [480.0, 270.0], [-1.0, -1.0], &measure);
@@ -605,7 +603,7 @@ fn invite_list_uses_the_sunken_list_style() {
     assert!(
         draws
             .iter()
-            .any(|d| matches!(d, Draw::Sprite { name, .. } if name == "skins/alex"))
+            .any(|d| matches!(d, Draw::PlayerFace { uuid: 11, .. }))
     );
     assert!(m.hit_rect(&Action::Invite(11)).is_some());
     assert!(m.hit_rect(&Action::Invite(12)).is_some());
@@ -807,7 +805,7 @@ fn dump_menu_json() {
             name: "Alice".into(),
             description: None,
             icon: None,
-            skin: None,
+            head: false,
             indented: false,
             volume: 125,
             speaking: true,
@@ -820,7 +818,7 @@ fn dump_menu_json() {
             name: "Bob".into(),
             description: None,
             icon: None,
-            skin: None,
+            head: false,
             indented: false,
             volume: 80,
             speaking: false,
@@ -833,7 +831,7 @@ fn dump_menu_json() {
             name: "JKearnsl".into(),
             description: None,
             icon: None,
-            skin: None,
+            head: false,
             indented: false,
             volume: 100,
             speaking: false,
@@ -846,7 +844,7 @@ fn dump_menu_json() {
             name: "Charlie".into(),
             description: None,
             icon: None,
-            skin: None,
+            head: false,
             indented: false,
             volume: 60,
             speaking: false,
@@ -859,7 +857,7 @@ fn dump_menu_json() {
             name: "Audio player · 000000ff".into(),
             description: None,
             icon: None,
-            skin: None,
+            head: false,
             indented: false,
             volume: 70,
             speaking: false,
@@ -880,6 +878,10 @@ fn dump_menu_json() {
             Draw::Sprite { name, src, dst } => format!(
                 "{{\"t\":\"sprite\",\"n\":{:?},\"src\":[{},{},{},{}],\"dst\":[{},{},{},{}]}}",
                 name, src[0], src[1], src[2], src[3], dst[0], dst[1], dst[2], dst[3]
+            ),
+            Draw::PlayerFace { uuid, dst } => format!(
+                "{{\"t\":\"face\",\"u\":{},\"dst\":[{},{},{},{}]}}",
+                uuid, dst[0], dst[1], dst[2], dst[3]
             ),
         }
     };
