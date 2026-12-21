@@ -18,8 +18,6 @@ default:
     - apt-get update -qq
     - apt-get install -y --no-install-recommends gh python3 libasound2-dev pkg-config minisign
     - scripts/ci/setup.sh
-  after_script:
-    - scripts/ci/github_status.sh "$CI_JOB_STATUS"
   cache:
     when: always
     key:
@@ -48,7 +46,6 @@ verify:
       when: never
     - when: on_success
   script:
-    - scripts/ci/github_status.sh pending
     - scripts/ci/verify.sh
   artifacts:
     when: always
@@ -67,7 +64,6 @@ nightly_compat:
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
       when: manual
   script:
-    - scripts/ci/github_status.sh pending
     - scripts/ci/check_nightly.sh
 
 release:
@@ -80,5 +76,4 @@ release:
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
       when: manual
   script:
-    - scripts/ci/github_status.sh pending
     - scripts/ci/release.sh
