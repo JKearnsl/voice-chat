@@ -57,6 +57,12 @@ Press **V** to open the voice controls
 3. Rebuild the instance. The bundled icons are loaded from the mod's assets automatically.
 4. Join a server running Simple Voice Chat and press **V** to open the menu.
 
+Release packages include a minisign signature (`voice_chat.hmod.minisig`). Verify it with the public key in `minisign.pub`:
+
+```sh
+minisign -Vm voice_chat.hmod -p minisign.pub
+```
+
 The server's voice UDP port must be reachable. A server without Simple Voice Chat cannot provide voice connectivity.
 
 ## Privacy and local data

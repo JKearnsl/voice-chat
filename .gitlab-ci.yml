@@ -16,7 +16,7 @@ default:
     - docker
   before_script:
     - apt-get update -qq
-    - apt-get install -y --no-install-recommends gh python3 libasound2-dev pkg-config
+    - apt-get install -y --no-install-recommends gh python3 libasound2-dev pkg-config minisign
     - scripts/ci/setup.sh
   after_script:
     - scripts/ci/github_status.sh "$CI_JOB_STATUS"
@@ -74,6 +74,8 @@ release:
   stage: release
   resource_group: voice-chat
   timeout: 45m
+  environment:
+    name: release
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
       when: manual

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ -z "${GH_TOKEN:-}" ]]; then
-    printf 'GH_TOKEN is unavailable; skipping GitHub commit status\n'
+status_token=${GH_STATUS_TOKEN:-${GH_TOKEN:-}}
+if [[ -z "$status_token" ]]; then
+    printf 'GH_STATUS_TOKEN is unavailable; skipping GitHub commit status\n'
     exit 0
 fi
+export GH_TOKEN="$status_token"
 
 state=${1:?Pass pending, success, failed, or canceled}
 sha=${2:-${CI_COMMIT_SHA:?Set CI_COMMIT_SHA or pass a commit SHA}}
