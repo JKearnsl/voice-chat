@@ -198,7 +198,7 @@ fn upsample_scale_zero(freq: &mut [f32], frame_size: usize, upsample: usize, cha
 }
 
 #[cfg(target_arch = "aarch64")]
-use core::arch::aarch64::*;
+use crate::neon::*;
 
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
@@ -435,9 +435,9 @@ fn l1_metric(tmp: &[f32], n: usize, lm: i32, bias: f32) -> f32 {
 #[target_feature(enable = "avx")]
 unsafe fn sum_abs_avx(x: &[f32], n: usize) -> f32 {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut sum0 = _mm256_setzero_ps();
     let mut sum1 = _mm256_setzero_ps();
@@ -924,7 +924,7 @@ unsafe fn comb_filter_const_neon_impl(
     g11: f32,
     g12: f32,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let g10v = vdupq_n_f32(g10);
     let g11v = vdupq_n_f32(g11);
@@ -989,9 +989,9 @@ unsafe fn comb_filter_const_sse(
     g12: f32,
 ) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let g10v = _mm_set1_ps(g10);
     let g11v = _mm_set1_ps(g11);
@@ -1058,9 +1058,9 @@ unsafe fn comb_filter_const_avx(
     g12: f32,
 ) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let g10v = _mm256_set1_ps(g10);
     let g11v = _mm256_set1_ps(g11);
@@ -1164,9 +1164,9 @@ unsafe fn comb_filter_const_sse_fma(
     g12: f32,
 ) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let g10v = _mm_set1_ps(g10);
     let g11v = _mm_set1_ps(g11);

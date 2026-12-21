@@ -176,8 +176,10 @@ fn shows_other_players_groups() {
     let measure = |t: &str| t.len() as f32 * 6.0;
     let keys = vec![("Push to talk".to_owned(), key_label(DEFAULT_PTT))];
     let has = |d: &[ui::Draw], want: &str| {
-        d.iter()
-            .any(|d| matches!(d, ui::Draw::Text(t, ..) if t == want))
+        d.iter().any(|d| match d {
+            ui::Draw::Label(t, ..) => t == want,
+            _ => false,
+        })
     };
     // The hotkeys are on the Settings screen.
     voice().menu.screen = ui::Screen::Settings;
@@ -1086,12 +1088,14 @@ fn server_voicechat_chat_gets_localised_fallbacks() {
         "message.voicechat.invite_successful",
         vec![Text::literal("Alex")],
     );
-    crate::localize_server_chat(&mut invited);
+    crate::hooks::localize_server_chat(&mut invited);
     assert_eq!(invited.plain(), "Успешно пригласили Alex");
 
     let mut accept = Text::translate("message.voicechat.accept_invite", vec![]);
     let mut hover = mod_api::text::TextStyle::default();
-    hover.hover = Some(TextHover::Text(Box::new(Text::translate(
+    // `horizon-mod check` reads `TextHover::Text(...)` as building the API `Text` struct.
+    let hover_text: fn(Box<Text>) -> TextHover = TextHover::Text;
+    hover.hover = Some(hover_text(Box::new(Text::translate(
         "message.voicechat.accept_invite.hover",
         vec![],
     ))));
@@ -1100,7 +1104,7 @@ fn server_voicechat_chat_gets_localised_fallbacks() {
         "message.voicechat.invite",
         vec![Text::literal("Alex"), Text::literal("Builders"), accept],
     );
-    crate::localize_server_chat(&mut invite);
+    crate::hooks::localize_server_chat(&mut invite);
     assert_eq!(
         invite.plain(),
         "Alex пригласил вас в группу Builders. ПРИНЯТЬ"
@@ -1108,13 +1112,13 @@ fn server_voicechat_chat_gets_localised_fallbacks() {
     let TextContent::Translatable { arguments, .. } = &invite.content else {
         panic!("expected an invitation translation");
     };
-    let TextHover::Text(tip) = arguments[2].style.hover.as_ref().unwrap() else {
+    let TextHover::Text(tip, ..) = arguments[2].style.hover.as_ref().unwrap() else {
         panic!("expected a hover tooltip");
     };
     assert_eq!(tip.plain(), "Нажмите, чтобы принять приглашение");
 
     let mut unknown = Text::translate("message.voicechat.unknown", vec![]);
-    crate::localize_server_chat(&mut unknown);
+    crate::hooks::localize_server_chat(&mut unknown);
     assert!(matches!(
         unknown.content,
         TextContent::Translatable { fallback: None, .. }

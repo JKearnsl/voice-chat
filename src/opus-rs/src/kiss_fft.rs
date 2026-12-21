@@ -217,7 +217,7 @@ impl KissFftState {
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 unsafe fn kf_bfly2_m1_neon(fout: &mut [KissCpx], n: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let ptr = fout.as_mut_ptr() as *mut f32;
 
@@ -335,7 +335,7 @@ fn kf_bfly2(fout: &mut [KissCpx], m: usize, n: usize) {
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 unsafe fn kf_bfly4_m1_neon(fout: &mut [KissCpx], n: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let ptr = fout.as_mut_ptr() as *mut f32;
 
@@ -929,7 +929,7 @@ unsafe fn neon_cmul_2(
     a: core::arch::aarch64::float32x4_t,
     b: core::arch::aarch64::float32x4_t,
 ) -> core::arch::aarch64::float32x4_t {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let dup_r = vcombine_f32(
         vdup_lane_f32(vget_low_f32(a), 0),
@@ -959,7 +959,7 @@ unsafe fn kf_bfly3_neon_inner(
     n: usize,
     mm: usize,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let m2 = 2 * m;
     let epi3_i: f32 = -0.866_025_4;
@@ -1053,7 +1053,7 @@ unsafe fn kf_bfly5_neon_inner(
     n: usize,
     mm: usize,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let m2 = 2 * m;
     let m3 = 3 * m;

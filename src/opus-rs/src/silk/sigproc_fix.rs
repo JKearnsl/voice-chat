@@ -232,7 +232,7 @@ fn xcorr_kernel_scalar(x: &[i16], y: &[i16], sum: &mut [i32; 4], len: usize) {
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn xcorr_kernel_neon_s16(x: &[i16], y: &[i16], sum: &mut [i32; 4], mut len: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     debug_assert!(x.len() >= len);
     debug_assert!(y.len() >= len + 3);
@@ -457,7 +457,7 @@ fn sum_sqr_pairs_shifted(x: &[i16], len: usize, init: i32, shft: i32) -> i32 {
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn silk_sum_sqr_shift_neon(x: &[i16], len: usize, shft: i32) -> i32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut acc = vdupq_n_s64(0i64);
     let mut i = 0;
@@ -552,7 +552,7 @@ fn silk_inner_prod_aligned_scalar(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn silk_inner_prod_aligned_neon(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut acc0 = vdupq_n_s32(0i32);
     let mut acc1 = vdupq_n_s32(0i32);
@@ -1071,7 +1071,7 @@ pub fn silk_shr32(a: i32, shift: i32) -> i32 {
 }
 
 #[cfg(target_arch = "x86_64")]
-use core::arch::x86_64::*;
+use crate::x86_64::*;
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
@@ -1286,7 +1286,7 @@ unsafe fn silk_biquad_alt_stride2_neon(
     s: &mut [i32],
     len: usize,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let offset_s32x2 = vdup_n_s32((1 << 14) - 1);
     let offset_s32x4 = vcombine_s32(offset_s32x2, offset_s32x2);

@@ -1,3 +1,4 @@
+use crate::config;
 use crate::engine as vc;
 use mod_api::text::{Text, TextClick, TextHover, TextStyle};
 use mod_api::{
@@ -146,11 +147,7 @@ impl Hooks for VoiceChat {
         }
     }
 
-    fn render_gui_post(
-        &self,
-        host: &dyn ClientHost,
-        event: &mut mod_api::RenderGuiPostEvent<'_>,
-    ) {
+    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut mod_api::RenderGuiPostEvent<'_>) {
         if host.on(vc::ID) {
             draw_hud(host, &mut *event.draw, event.corners);
         }
@@ -192,7 +189,7 @@ impl Hooks for VoiceChat {
         for command in commands {
             match command {
                 vc::ui::Draw::Fill(rect, argb) => event.draw.fill(rect, argb),
-                vc::ui::Draw::Text(text, at, rgb, shadow) => {
+                vc::ui::Draw::Label(text, at, rgb, shadow) => {
                     event.draw.text(&text, at, rgb | 0xFF00_0000, shadow);
                 }
                 vc::ui::Draw::Sprite { name, src, dst } => {
@@ -308,11 +305,7 @@ fn local_listener(host: &dyn ClientHost) -> Option<vc::mix::Listener> {
     let position = entity.position(host)?;
     let rotation = entity.rotation(host)?;
     Some(vc::mix::Listener {
-        eye: [
-            position[0],
-            position[1] + vc::EYE_HEIGHT,
-            position[2],
-        ],
+        eye: [position[0], position[1] + vc::EYE_HEIGHT, position[2]],
         yaw: rotation[0],
     })
 }
@@ -350,11 +343,7 @@ fn player_positions(
             let position = entity.position(host)?;
             Some((
                 uuid,
-                [
-                    position[0],
-                    position[1] + vc::EYE_HEIGHT,
-                    position[2],
-                ],
+                [position[0], position[1] + vc::EYE_HEIGHT, position[2]],
             ))
         })
         .collect()
@@ -394,7 +383,8 @@ fn chat_notice(notice: vc::ChatNotice) -> Text {
         let mut style = TextStyle::default();
         style.color = Some("#55FF55".to_owned());
         style.click = Some(TextClick::CopyToClipboard(path.clone()));
-        style.hover = Some(TextHover::Text(Box::new(Text::literal(path.clone()))));
+        let hover_text: fn(Box<Text>) -> TextHover = TextHover::Text;
+        style.hover = Some(hover_text(Box::new(Text::literal(path.clone()))));
         line = line.append(Text::literal(format!("[{path}]")).with_style(style));
     }
     line.append(Text::literal(notice.after))
@@ -541,7 +531,7 @@ pub(crate) fn localize_server_chat(text: &mut mod_api::text::Text) {
     for child in &mut text.children {
         localize_server_chat(child);
     }
-    if let Some(TextHover::Text(hover)) = &mut text.style.hover {
+    if let Some(TextHover::Text(hover, ..)) = &mut text.style.hover {
         localize_server_chat(hover);
     }
     if let Some(TextHover::Entity {

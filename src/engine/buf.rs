@@ -3,12 +3,12 @@
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
-pub struct Reader<'a> {
+pub struct PacketReader<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> PacketReader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
@@ -160,7 +160,7 @@ mod tests {
             i32::MIN,
         ] {
             let bytes = Writer::new().varint(v).finish();
-            assert_eq!(Reader::new(&bytes).varint().unwrap(), v);
+            assert_eq!(PacketReader::new(&bytes).varint().unwrap(), v);
         }
         assert_eq!(Writer::new().varint(300).finish(), [0xAC, 0x02]);
     }
@@ -170,14 +170,14 @@ mod tests {
         let id = 0x0123_4567_89AB_CDEF_FEDC_BA98_7654_3210u128;
         let bytes = Writer::new().uuid(id).finish();
         assert_eq!(&bytes[..8], &0x0123_4567_89AB_CDEFu64.to_be_bytes());
-        assert_eq!(Reader::new(&bytes).uuid().unwrap(), id);
+        assert_eq!(PacketReader::new(&bytes).uuid().unwrap(), id);
     }
 
     #[test]
     fn strings_keep_their_limits() {
         let bytes = Writer::new().utf("Steve").finish();
         assert_eq!(bytes, b"\x05Steve");
-        assert_eq!(Reader::new(&bytes).utf(16).unwrap(), "Steve");
-        assert!(Reader::new(&bytes).utf(4).is_err());
+        assert_eq!(PacketReader::new(&bytes).utf(16).unwrap(), "Steve");
+        assert!(PacketReader::new(&bytes).utf(4).is_err());
     }
 }

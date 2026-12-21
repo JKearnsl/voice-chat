@@ -114,7 +114,7 @@ pub fn pitch_xcorr(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitc
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn inner_prod_neon(x: &[f32], y: &[f32], n: usize) -> f32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut xy = vdupq_n_f32(0.0);
     let mut i = 0;
@@ -160,7 +160,7 @@ unsafe fn inner_prod_neon(x: &[f32], y: &[f32], n: usize) -> f32 {
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn dual_inner_prod_neon(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut xy1 = vdupq_n_f32(0.0);
     let mut xy2 = vdupq_n_f32(0.0);
@@ -209,7 +209,7 @@ unsafe fn dual_inner_prod_neon(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn xcorr_kernel_neon(x: &[f32], y: &[f32], sum: &mut [f32; 4], mut len: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     debug_assert!(x.len() >= len, "xcorr_kernel_neon: x too short");
     debug_assert!(
@@ -324,9 +324,9 @@ unsafe fn pitch_xcorr_neon(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, 
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn inner_prod_sse(x: &[f32], y: &[f32], n: usize) -> f32 {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut sum0 = _mm_setzero_ps();
     let mut sum1 = _mm_setzero_ps();
@@ -369,9 +369,9 @@ unsafe fn inner_prod_sse(x: &[f32], y: &[f32], n: usize) -> f32 {
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn dual_inner_prod_sse(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut xy1 = _mm_setzero_ps();
     let mut xy2 = _mm_setzero_ps();
@@ -412,9 +412,9 @@ unsafe fn dual_inner_prod_sse(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn xcorr_kernel_sse(x: &[f32], y: &[f32], sum: &mut [f32; 4], len: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut xsum1 = _mm_loadu_ps(sum.as_ptr());
     let mut xsum2 = _mm_setzero_ps();
@@ -501,9 +501,9 @@ unsafe fn pitch_xcorr_sse(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, m
 #[target_feature(enable = "avx,fma")]
 unsafe fn inner_prod_avx(x: &[f32], y: &[f32], n: usize) -> f32 {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut acc0 = _mm256_setzero_ps();
     let mut acc1 = _mm256_setzero_ps();
@@ -548,9 +548,9 @@ unsafe fn inner_prod_avx(x: &[f32], y: &[f32], n: usize) -> f32 {
 #[target_feature(enable = "avx,fma")]
 unsafe fn dual_inner_prod_avx(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut acc1 = _mm256_setzero_ps();
     let mut acc2 = _mm256_setzero_ps();
@@ -633,9 +633,9 @@ unsafe fn pitch_xcorr_avx(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, m
 #[target_feature(enable = "avx,fma")]
 unsafe fn xcorr_kernel_avx(x: &[f32], y: &[f32], sum: &mut [f32; 4], len: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut xsum1 = _mm_loadu_ps(sum.as_ptr());
     let mut xsum2 = _mm_setzero_ps();
@@ -852,7 +852,7 @@ fn pitch_downsample_boundary(x: &[&[f32]], x_lp: &mut [f32], c: usize, offset: u
 
 #[cfg(target_arch = "aarch64")]
 fn pitch_downsample_neon(x: &[&[f32]], x_lp: &mut [f32], len: usize, c: usize, offset: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     unsafe {
         if c == 1 {

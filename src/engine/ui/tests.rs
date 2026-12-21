@@ -78,7 +78,7 @@ fn texts(draws: &[Draw]) -> Vec<String> {
     draws
         .iter()
         .filter_map(|d| {
-            if let Draw::Text(t, ..) = d {
+            if let Draw::Label(t, ..) = d {
                 Some(t.clone())
             } else {
                 None
@@ -871,7 +871,7 @@ fn dump_menu_json() {
                 "{{\"t\":\"fill\",\"r\":[{},{},{},{}],\"c\":{}}}",
                 r[0], r[1], r[2], r[3], a
             ),
-            Draw::Text(s, p, c, sh) => format!(
+            Draw::Label(s, p, c, sh) => format!(
                 "{{\"t\":\"text\",\"s\":{:?},\"p\":[{},{}],\"c\":{},\"sh\":{}}}",
                 s, p[0], p[1], c, sh
             ),

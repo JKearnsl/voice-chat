@@ -4,7 +4,7 @@
 //! for 26.3) and 21 (2.7, which adds a random connection id, nonces in the
 //! connection check and muted states). The server answers only the version it
 //! has, so the client asks with both.
-use crate::buf::{Reader, Result, Writer};
+use crate::buf::{PacketReader, Result, Writer};
 use crate::crypt::Crypt;
 
 pub const COMPAT_26: i32 = 20;
@@ -116,7 +116,7 @@ impl Secret {
     }
 
     pub fn parse_as(data: &[u8], compat: i32) -> Result<Self> {
-        let mut r = Reader::new(data);
+        let mut r = PacketReader::new(data);
         let key: [u8; 16] = r.bytes(16)?.try_into().expect("16 bytes");
         let connection_id = if compat >= COMPAT_27 {
             Some(r.uuid()?)
@@ -223,7 +223,7 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
-    pub fn read(r: &mut Reader, compat: i32) -> Result<Self> {
+    pub fn read(r: &mut PacketReader, compat: i32) -> Result<Self> {
         if compat >= COMPAT_27 {
             let flags = r.u8()?;
             let uuid = r.uuid()?;
@@ -259,12 +259,12 @@ impl PlayerState {
     }
 
     pub fn parse(data: &[u8], compat: i32) -> Result<Self> {
-        let mut r = Reader::new(data);
+        let mut r = PacketReader::new(data);
         Self::read(&mut r, compat)
     }
 
     pub fn parse_all(data: &[u8], compat: i32) -> Result<Vec<Self>> {
-        let mut r = Reader::new(data);
+        let mut r = PacketReader::new(data);
         let count = r.i32()?;
         if count < 0 || count as usize > r.remaining() / 18 {
             return Err("invalid player count");
@@ -286,7 +286,7 @@ pub struct Group {
 
 impl Group {
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let mut r = Reader::new(data);
+        let mut r = PacketReader::new(data);
         Ok(Self {
             id: r.uuid()?,
             name: r.utf(512)?,
@@ -311,7 +311,7 @@ pub struct Category {
 
 impl Category {
     pub fn parse(data: &[u8]) -> Result<Self> {
-        let mut r = Reader::new(data);
+        let mut r = PacketReader::new(data);
         let category = Self {
             id: r.utf(16)?,
             name: r.utf(16)?,
@@ -343,7 +343,7 @@ impl Category {
     }
 }
 
-fn optional_utf(reader: &mut Reader<'_>, max: usize) -> Result<Option<String>> {
+fn optional_utf(reader: &mut PacketReader<'_>, max: usize) -> Result<Option<String>> {
     reader.bool()?.then(|| reader.utf(max)).transpose()
 }
 
@@ -352,7 +352,7 @@ pub(crate) fn valid_category_id(id: &str) -> bool {
 }
 
 pub fn parse_category_removal(data: &[u8]) -> Result<String> {
-    let id = Reader::new(data).utf(16)?;
+    let id = PacketReader::new(data).utf(16)?;
     if !valid_category_id(&id) {
         return Err("invalid volume category id");
     }
@@ -361,13 +361,13 @@ pub fn parse_category_removal(data: &[u8]) -> Result<String> {
 
 /// `JoinedGroupPacket`: the group, or none, and whether the password was wrong.
 pub fn parse_joined_group(data: &[u8]) -> Result<(Option<u128>, bool)> {
-    let mut r = Reader::new(data);
+    let mut r = PacketReader::new(data);
     let group = if r.bool()? { Some(r.uuid()?) } else { None };
     Ok((group, r.bool()?))
 }
 
 pub fn parse_uuid(data: &[u8]) -> Result<u128> {
-    Reader::new(data).uuid()
+    PacketReader::new(data).uuid()
 }
 
 /// What the client sends over UDP.
@@ -479,7 +479,7 @@ impl Link {
     /// `ClientNetworkMessage.readPacketClient`. Ok(None) for a packet the
     /// client ignores.
     pub fn read(&self, datagram: &[u8]) -> Result<Option<In>> {
-        let mut r = Reader::new(datagram);
+        let mut r = PacketReader::new(datagram);
         if r.u8()? != MAGIC {
             return Err("not a voice chat packet");
         }
@@ -493,7 +493,7 @@ impl Link {
 }
 
 fn read_plain(plain: &[u8]) -> Result<Option<In>> {
-    let mut r = Reader::new(plain);
+    let mut r = PacketReader::new(plain);
     let packet = match r.u8()? {
         0x2 => {
             let channel = r.uuid()?;
@@ -660,7 +660,7 @@ mod tests {
     fn writes_the_authentication_each_version_expects() {
         let link = Link::new(Secret::parse(&secret_bytes(COMPAT_26, "")).unwrap());
         let datagram = link.write(&Out::Authenticate);
-        let mut r = Reader::new(&datagram);
+        let mut r = PacketReader::new(&datagram);
         assert_eq!(r.u8().unwrap(), MAGIC);
         assert_eq!(r.uuid().unwrap(), 0xABCD);
         let plain = link
@@ -673,7 +673,7 @@ mod tests {
         let link = Link::new(Secret::parse(&secret_bytes(COMPAT_27, "")).unwrap());
         *link.nonce.lock().unwrap() = Some([3; 16]);
         let datagram = link.write(&Out::ConnectionCheck);
-        let mut r = Reader::new(&datagram);
+        let mut r = PacketReader::new(&datagram);
         r.u8().unwrap();
         assert_eq!(r.uuid().unwrap(), 0xC0FFEE);
         let plain = link
@@ -764,7 +764,7 @@ mod tests {
 
         let password = "p".repeat(MAX_GROUP_PASSWORD);
         let (_, data) = create_group("Friends", Some(&password), 1);
-        let mut r = Reader::new(&data);
+        let mut r = PacketReader::new(&data);
         assert_eq!(r.utf(MAX_GROUP_NAME).unwrap(), "Friends");
         assert!(r.bool().unwrap());
         assert_eq!(r.utf(MAX_GROUP_PASSWORD).unwrap(), password);

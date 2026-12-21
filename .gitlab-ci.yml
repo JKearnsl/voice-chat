@@ -48,10 +48,11 @@ verify:
     - scripts/ci/github_status.sh pending
     - scripts/ci/verify.sh
   artifacts:
-    when: on_success
+    when: always
     expire_in: 7 days
     paths:
       - target/horizon-mod/voice_chat.hmod
+      - target/horizon-mod/native/*/build.log
 
 # The registry_batch schedule runs every three days; other schedules run the daily SDK update.
 sdk_update:
@@ -68,10 +69,11 @@ sdk_update:
     - scripts/ci/github_status.sh pending
     - scripts/ci/update_sdk.sh
   artifacts:
-    when: on_success
+    when: always
     expire_in: 7 days
     paths:
       - target/horizon-mod/voice_chat.hmod
+      - target/horizon-mod/native/*/build.log
 
 registry_update:
   stage: release

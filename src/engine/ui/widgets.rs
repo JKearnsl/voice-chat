@@ -97,11 +97,12 @@ impl Out<'_> {
     }
     /// Dark panel text, no drop shadow.
     pub(super) fn text(&mut self, text: &str, at: [f32; 2], rgb: u32) {
-        self.draws.push(Draw::Text(text.to_owned(), at, rgb, false));
+        self.draws
+            .push(Draw::Label(text.to_owned(), at, rgb, false));
     }
     /// Light text with a shadow, for buttons and fields.
     pub(super) fn text_sh(&mut self, text: &str, at: [f32; 2], rgb: u32) {
-        self.draws.push(Draw::Text(text.to_owned(), at, rgb, true));
+        self.draws.push(Draw::Label(text.to_owned(), at, rgb, true));
     }
     pub(super) fn width(&self, text: &str) -> f32 {
         (self.measure)(text)

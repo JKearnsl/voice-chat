@@ -537,9 +537,9 @@ fn pvq_search_n4(x: &[f32], y: &mut [i32], k: i32) {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         #[cfg(target_arch = "x86")]
-        use core::arch::x86::*;
+        use crate::x86::*;
         #[cfg(target_arch = "x86_64")]
-        use core::arch::x86_64::*;
+        use crate::x86_64::*;
 
         let sign_mask = _mm_castsi128_ps(_mm_set1_epi32(0x7FFF_FFFFu32 as i32));
         let vx = _mm_loadu_ps(x.as_ptr());
@@ -810,7 +810,7 @@ unsafe fn pvq_fast_select_init_neon(
     abs_x: &mut [MaybeUninit<f32>; MAX_PVQ_N],
     signs: &mut [MaybeUninit<i32>; MAX_PVQ_N],
 ) -> f32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut sum_vec = vdupq_n_f32(0.0);
     let mut i = 0;
@@ -950,7 +950,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
     if k < BATCH_SIZE * 2 || n < 16 {
         #[cfg(target_arch = "aarch64")]
         {
-            use core::arch::aarch64::*;
+            use crate::neon::*;
             let mut y2f_mu = [MaybeUninit::<f32>::uninit(); MAX_PVQ_N];
             for i in 0..n {
                 y2f_mu[i].write(2.0 * y[i] as f32);
@@ -1138,7 +1138,7 @@ unsafe fn pvq_search_scalar_init_neon(
     abs_x: &mut [f32; 32],
     sign_x: &mut [i32; 32],
 ) -> f32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut sum_vec = vdupq_n_f32(0.0);
     let mut i = 0;
@@ -1426,7 +1426,7 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
 #[cfg(target_arch = "aarch64")]
 #[inline]
 fn pvq_search_neon(x: &[f32], y: &mut [i32], k: i32, n: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     debug_assert!(n <= 16);
     let mut k = k;
@@ -1661,9 +1661,9 @@ fn pvq_search_neon(x: &[f32], y: &mut [i32], k: i32, n: usize) {
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pvq_search_avx2(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     debug_assert!(n <= 31);
     debug_assert!(k > 4);
@@ -1881,7 +1881,7 @@ unsafe fn exp_rotation1_neon(x: &mut [f32], len: usize, stride: usize, c: f32, s
         return;
     }
 
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let vc = vdupq_n_f32(c);
     let vs = vdupq_n_f32(s);
@@ -1963,7 +1963,7 @@ pub fn exp_rotation(x: &mut [f32], length: usize, dir: i32, stride: usize, k: i3
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn extract_collapse_mask_neon(iy: &[i32], n: usize, b: usize) -> u32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     if b <= 1 {
         return 1;
@@ -2040,9 +2040,9 @@ pub fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn renormalise_vector_avx2(x: &mut [f32], n: usize, gain: f32) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut acc0 = _mm256_setzero_ps();
     let mut acc1 = _mm256_setzero_ps();
@@ -2097,9 +2097,9 @@ unsafe fn renormalise_vector_avx2(x: &mut [f32], n: usize, gain: f32) {
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn alg_quant_resynth_avx2(y: &[i32], x: &mut [f32], n: usize, gain: f32) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut acc0 = _mm256_setzero_ps();
     let mut i = 0;
@@ -2149,9 +2149,9 @@ unsafe fn pvq_search_scalar_init_avx2(
     sign_x: &mut [i32; 32],
 ) -> f32 {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
     let sign_mask = _mm256_set1_ps(-0.0f32);
     let mut acc = _mm256_setzero_ps();
     let mut i = 0;
@@ -2188,7 +2188,7 @@ unsafe fn pvq_search_scalar_init_avx2(
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn renormalise_vector_neon(x: &mut [f32], n: usize, gain: f32) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut sum_vec = vdupq_n_f32(0.0);
     let mut i = 0;
@@ -2288,7 +2288,7 @@ pub fn renormalise_vector(x: &mut [f32], n: usize, gain: f32) {
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn alg_quant_resynth_neon(y: &[i32], x: &mut [f32], n: usize, gain: f32) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut sum_vec = vdupq_n_f32(0.0);
     let n8 = n & !7;

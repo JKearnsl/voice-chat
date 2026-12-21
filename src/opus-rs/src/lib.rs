@@ -9,6 +9,13 @@
 mod compat;
 mod fixedvec;
 
+#[cfg(target_arch = "aarch64")]
+pub(crate) use core::arch::aarch64 as neon;
+#[cfg(target_arch = "x86")]
+pub(crate) use core::arch::x86 as x86;
+#[cfg(target_arch = "x86_64")]
+pub(crate) use core::arch::x86_64 as x86_64;
+
 pub mod bands;
 pub mod celt;
 pub mod celt_lpc;

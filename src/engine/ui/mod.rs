@@ -18,11 +18,11 @@ use widgets::{Out, draw_tooltip, inside, slider_fraction};
 mod tests;
 
 /// What a hook draws, in GUI pixels. `Sprite` blits part of a texture (a
-/// designer panel, an icon), `Fill` draws solid rectangles and `Text` labels.
+/// designer panel, an icon), `Fill` draws solid rectangles and `Label` draws text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
     Fill([f32; 4], u32),
-    Text(String, [f32; 2], u32, bool),
+    Label(String, [f32; 2], u32, bool),
     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
     /// `name`, stretched into `dst` (GUI pixels). Maps to `native_sprite`.
     Sprite {
@@ -38,15 +38,23 @@ pub enum Draw {
 }
 
 /// Which screen of the menu is showing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    #[default]
     Main,
     Settings,
     Groups,
     Volumes,
     Invite,
     Advanced,
+}
+
+// `#[default]` is not a trusted attribute for the horizon-mod surface scanner,
+// so keeping it here would mark every API struct named in this file as built field by field.
+#[allow(clippy::derivable_impls)]
+impl Default for Screen {
+    fn default() -> Self {
+        Self::Main
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

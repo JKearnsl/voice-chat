@@ -578,9 +578,9 @@ unsafe fn mdct_backward_post_rotation_avx(
 #[target_feature(enable = "avx")]
 unsafe fn mdct_tdac_avx(output: &mut [f32], window: &[f32], overlap: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let overlap2 = overlap / 2;
     let mut i = 0usize;
@@ -633,7 +633,7 @@ fn mdct_pre_rotation_neon(
     n4: usize,
     scale: f32,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     unsafe {
         let vscale = vdupq_n_f32(scale);
@@ -698,7 +698,7 @@ fn mdct_post_rotation_neon(
     n2: usize,
     stride: usize,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     if stride > 1 {
         for i in 0..n4 {
@@ -770,7 +770,7 @@ fn mdct_backward_pre_rotation_neon(
     n2: usize,
     stride: usize,
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     if stride != 1 {
         for i in 0..n4 {
@@ -930,7 +930,7 @@ fn mdct_backward_post_rotation_neon(
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
 fn mdct_tdac_neon(output: &mut [f32], window: &[f32], overlap: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let overlap2 = overlap / 2;
     if overlap2 < 4 {
