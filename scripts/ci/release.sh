@@ -60,6 +60,15 @@ sha256=$(sha256sum "$package" | cut -d' ' -f1)
     printf 'Built against Horizon SDK `%s`.\n\n' "$sdk"
     printf 'Verified with engine and Opus tests, Clippy, and package validation.\n'
     printf 'Live server and audio E2E verification must be completed before running this pipeline.\n\n'
+    if [[ -n "${CI_PIPELINE_URL:-}" ]]; then
+        printf 'GitLab pipeline: %s\n' "$CI_PIPELINE_URL"
+    fi
+    if [[ -n "${CI_JOB_URL:-}" ]]; then
+        printf 'GitLab release job: %s\n' "$CI_JOB_URL"
+    fi
+    if [[ -n "${CI_PIPELINE_URL:-}" || -n "${CI_JOB_URL:-}" ]]; then
+        printf '\n'
+    fi
     printf 'Signed with minisign (`voice_chat.hmod.minisig`). Public key: `%s`\n\n' "$public_key"
     printf 'SHA-256: `%s`\n' "$sha256"
 } > "$notes"
