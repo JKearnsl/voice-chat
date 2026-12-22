@@ -57,7 +57,7 @@ printf '%s\n' "$report"
 sha256=$(sha256sum "$package" | cut -d' ' -f1)
 {
     printf '%s\n\n' "$RELEASE_NOTES"
-    printf 'Built against Horizon SDK `%s`.\n\n' "$sdk"
+    printf 'Pinned to Horizon SDK `%s`.\n\n' "$sdk"
     if [[ -n "${CI_PIPELINE_URL:-}" ]]; then
         printf 'GitLab pipeline: %s\n' "$CI_PIPELINE_URL"
     fi
