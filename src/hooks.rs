@@ -1,7 +1,9 @@
+use crate::config;
 use crate::engine as vc;
+use mod_api::text::{Text, TextClick, TextHover, TextStyle};
 use mod_api::{
     ClientHost, ConfigKind, Corner, DrawContext, Flow, GuiDraw, Hooks, Identifier, KeyRegistration,
-    Registrar, RegistrationContext,
+    Registrar, RegistrationContext, ServerboundPlayPacket,
 };
 
 #[allow(dead_code)]
@@ -17,6 +19,7 @@ impl Hooks for VoiceChat {
     }
 
     fn client_setup(&self, host: &mut dyn ClientHost, _: &mut mod_api::ClientSetupEvent) {
+        vc::audio::install_native_backend();
         for (code, entries) in vc::i18n::game_translations() {
             host.set_translations(code, &entries);
         }
@@ -50,12 +53,15 @@ impl Hooks for VoiceChat {
         if let Some(language) = host.client_session().client_language() {
             vc::set_language(&language);
         }
-        if !host.on(vc::ID) || host.client_session().client_server().is_none() {
+        let server = host
+            .on(vc::ID)
+            .then(|| host.client_session().client_server())
+            .flatten();
+        let Some(server) = server else {
             vc::tick(None, &|_| None);
             config::save(host);
             return;
-        }
-
+        };
         vc::key(vc::Key::PushToTalk, host.is_down(vc::ID, vc::KEY_PTT));
         vc::key(vc::Key::Whisper, host.is_down(vc::ID, vc::KEY_WHISPER));
         if host.consume_click(vc::ID, vc::KEY_MUTE) {
@@ -91,6 +97,33 @@ impl Hooks for VoiceChat {
         if vc::take_ui_click() {
             host.play_local_sound(&mod_api::SoundPlay::ui("minecraft:ui.button.click"), 0);
         }
+        let listener = local_listener(host);
+        let address = server.address.unwrap_or_else(|| "local".to_owned());
+        let world = vc::World {
+            address: &address,
+            listener,
+            players: player_positions(host, listener),
+            redirect: direct_redirect,
+        };
+        let done = vc::tick(Some(world), &config::get);
+        for (channel, data) in done.payloads {
+            send_custom_payload(host, &channel, &data);
+        }
+        for command in done.commands {
+            let line = if command.starts_with('/') {
+                command
+            } else {
+                format!("/{command}")
+            };
+            if let Err(error) = host.send_chat(&line) {
+                eprintln!("voice_chat: sending command failed: {error}");
+            }
+        }
+        for notice in done.chat {
+            if let Err(error) = host.chat_line(chat_notice(notice)) {
+                eprintln!("voice_chat: chat notice failed: {error}");
+            }
+        }
         config::save(host);
     }
 
@@ -114,11 +147,7 @@ impl Hooks for VoiceChat {
         }
     }
 
-    fn render_gui_post(
-        &self,
-        host: &dyn ClientHost,
-        event: &mut mod_api::RenderGuiPostEvent<'_>,
-    ) {
+    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut mod_api::RenderGuiPostEvent<'_>) {
         if host.on(vc::ID) {
             draw_hud(host, &mut *event.draw, event.corners);
         }
@@ -160,11 +189,22 @@ impl Hooks for VoiceChat {
         for command in commands {
             match command {
                 vc::ui::Draw::Fill(rect, argb) => event.draw.fill(rect, argb),
-                vc::ui::Draw::Text(text, at, rgb, shadow) => {
+                vc::ui::Draw::Label(text, at, rgb, shadow) => {
                     event.draw.text(&text, at, rgb | 0xFF00_0000, shadow);
                 }
                 vc::ui::Draw::Sprite { name, src, dst } => {
                     event.draw.sprite(&name, src, dst, None);
+                }
+                vc::ui::Draw::PlayerFace { uuid, dst } => {
+                    let _ = event.draw.gui_paint(&[GuiDraw::PlayerFace {
+                        uuid,
+                        x: dst[0].round() as i32,
+                        y: dst[1].round() as i32,
+                        size: dst[2].round() as i32,
+                        hat: true,
+                        flip: false,
+                        color: 0xFFFF_FFFF,
+                    }]);
                 }
             }
         }
@@ -254,6 +294,100 @@ impl Hooks for VoiceChat {
         vc::menu_char(event.c);
         Flow::Cancel
     }
+}
+
+fn direct_redirect(host: &str, port: u16) -> (String, u16) {
+    (host.to_owned(), port)
+}
+
+fn local_listener(host: &dyn ClientHost) -> Option<vc::mix::Listener> {
+    let entity = host.local_player()?.entity();
+    let position = entity.position(host)?;
+    let rotation = entity.rotation(host)?;
+    Some(vc::mix::Listener {
+        eye: [position[0], position[1] + vc::EYE_HEIGHT, position[2]],
+        yaw: rotation[0],
+    })
+}
+
+fn player_positions(
+    host: &dyn ClientHost,
+    listener: Option<vc::mix::Listener>,
+) -> Vec<(u128, [f64; 3])> {
+    let Some(listener) = listener else {
+        return Vec::new();
+    };
+    let Some(level) = host.client_session().client_level() else {
+        return Vec::new();
+    };
+    let eye = listener.eye;
+    let Some(entities) = level.entities_in(
+        host,
+        [eye[0] - 512.0, -1024.0, eye[2] - 512.0],
+        [eye[0] + 512.0, 2048.0, eye[2] + 512.0],
+    ) else {
+        return Vec::new();
+    };
+    let own = host.local_player().map(|player| player.uuid());
+    entities
+        .into_iter()
+        .filter_map(|entity| {
+            let kind = entity.kind(host)?;
+            if kind.id(host) != "minecraft:player" {
+                return None;
+            }
+            let uuid = entity.known_uuid(host)?;
+            if Some(uuid) == own {
+                return None;
+            }
+            let position = entity.position(host)?;
+            Some((
+                uuid,
+                [position[0], position[1] + vc::EYE_HEIGHT, position[2]],
+            ))
+        })
+        .collect()
+}
+
+fn write_varint(mut value: usize, out: &mut Vec<u8>) {
+    loop {
+        let mut byte = (value & 0x7F) as u8;
+        value >>= 7;
+        if value != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if value == 0 {
+            break;
+        }
+    }
+}
+
+fn send_custom_payload(host: &mut dyn ClientHost, channel: &str, data: &[u8]) {
+    let mut body = Vec::with_capacity(channel.len() + data.len() + 5);
+    write_varint(channel.len(), &mut body);
+    body.extend_from_slice(channel.as_bytes());
+    body.extend_from_slice(data);
+    let packet = ServerboundPlayPacket::new(
+        Identifier::parse("minecraft:custom_payload").expect("valid packet identifier"),
+        body,
+    );
+    if let Err(error) = host.send_packet(packet) {
+        eprintln!("voice_chat: sending {channel} failed: {error:?}");
+    }
+}
+
+fn chat_notice(notice: vc::ChatNotice) -> Text {
+    let mut line = Text::literal(notice.before);
+    if let Some(path) = notice.link.as_ref() {
+        let mut style = TextStyle::default();
+        style.color = Some("#55FF55".to_owned());
+        style.click = Some(TextClick::CopyToClipboard(path.clone()));
+        let hover_text: fn(Box<Text>) -> TextHover = TextHover::Text;
+        style.hover = Some(hover_text(Box::new(Text::literal(path.clone()))));
+        line = line.append(Text::literal(format!("[{path}]")).with_style(style));
+    }
+    line.append(Text::literal(notice.after))
 }
 
 fn sprite_available(host: &dyn ClientHost, name: &str) -> bool {
@@ -397,7 +531,7 @@ pub(crate) fn localize_server_chat(text: &mut mod_api::text::Text) {
     for child in &mut text.children {
         localize_server_chat(child);
     }
-    if let Some(TextHover::Text(hover)) = &mut text.style.hover {
+    if let Some(TextHover::Text(hover, ..)) = &mut text.style.hover {
         localize_server_chat(hover);
     }
     if let Some(TextHover::Entity {

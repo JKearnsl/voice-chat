@@ -18,7 +18,6 @@ pub(crate) struct Session {
     pub(crate) conn: Option<Conn>,
     pub(crate) audio: Option<AudioIo>,
     pub(crate) states: HashMap<u128, PlayerState>,
-    names: HashMap<String, u128>,
     pub(crate) groups: HashMap<u128, Group>,
     pub(crate) group: Option<u128>,
     pub(crate) categories: HashMap<String, Category>,
@@ -38,7 +37,6 @@ impl Session {
             conn: None,
             audio: None,
             states: HashMap::new(),
-            names: HashMap::new(),
             groups: HashMap::new(),
             group: None,
             categories: HashMap::new(),
@@ -47,36 +45,14 @@ impl Session {
 
     pub(crate) fn set_states(&mut self, states: Vec<PlayerState>) {
         self.states = states.into_iter().map(|s| (s.uuid, s)).collect();
-        self.names = self
-            .states
-            .values()
-            .map(|s| (s.name.clone(), s.uuid))
-            .collect();
     }
 
     pub(crate) fn insert_state(&mut self, state: PlayerState) {
-        let id = state.uuid;
-        let name = state.name.clone();
-        if let Some(old) = self.states.insert(id, state) {
-            self.names.remove(&old.name);
-        }
-        self.names.insert(name, id);
+        self.states.insert(state.uuid, state);
     }
 
     pub(crate) fn remove_state(&mut self, id: u128) {
-        if let Some(old) = self.states.remove(&id) {
-            self.names.remove(&old.name);
-        }
-    }
-
-    pub(crate) fn player_for_name_tag(&self, text: &str) -> Option<(u128, &PlayerState)> {
-        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .filter(|token| !token.is_empty())
-            .filter_map(|token| {
-                let id = *self.names.get(token)?;
-                Some((id, self.states.get(&id)?))
-            })
-            .max_by_key(|(_, player)| player.name.len())
+        self.states.remove(&id);
     }
 
     pub(crate) fn memberships(&self) -> HashMap<u128, Vec<String>> {

@@ -117,7 +117,7 @@ pub fn celt_iir(x: &[f32], den: &[f32], y: &mut [f32], n: usize, ord: usize, mem
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn celt_fir_neon(x: &[f32], num: &[f32], y: &mut [f32], n: usize, ord: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     if ord < 4 {
         for i in 0..n {
@@ -172,7 +172,7 @@ unsafe fn celt_iir_neon(
     ord: usize,
     mem: &mut [f32],
 ) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     if ord < 4 {
         for i in 0..n {

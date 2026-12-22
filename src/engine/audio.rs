@@ -67,6 +67,8 @@ impl MicQueue {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+mod cpal;
+#[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
@@ -75,3 +77,8 @@ pub use native::*;
 mod unsupported;
 #[cfg(target_arch = "wasm32")]
 pub use unsupported::*;
+
+pub fn install_native_backend() {
+    #[cfg(not(target_arch = "wasm32"))]
+    cpal::install();
+}

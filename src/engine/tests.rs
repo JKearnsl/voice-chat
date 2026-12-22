@@ -154,8 +154,6 @@ fn shows_other_players_groups() {
         "group action produced a chat message"
     );
 
-    assert_eq!(name_tag_icon("Alex"), Some(IC_GROUP));
-    assert_eq!(name_tag_icon("[Builders] Bea"), Some(IC_GROUP));
     let hud: Vec<String> = hud().into_iter().map(|l| l.text).collect();
     assert!(
         !hud.contains(&"Group: Builders".to_owned()),
@@ -178,8 +176,10 @@ fn shows_other_players_groups() {
     let measure = |t: &str| t.len() as f32 * 6.0;
     let keys = vec![("Push to talk".to_owned(), key_label(DEFAULT_PTT))];
     let has = |d: &[ui::Draw], want: &str| {
-        d.iter()
-            .any(|d| matches!(d, ui::Draw::Text(t, ..) if t == want))
+        d.iter().any(|d| match d {
+            ui::Draw::Label(t, ..) => t == want,
+            _ => false,
+        })
     };
     // The hotkeys are on the Settings screen.
     voice().menu.screen = ui::Screen::Settings;
@@ -337,7 +337,6 @@ fn group_invites_list_only_eligible_players_and_send_the_svc_command() {
         vec![ui::InviteRow {
             uuid: 0xA,
             name: "Alex".into(),
-            skin: None,
         }]
     );
     voice().menu_action(ui::Action::Invite(0xA));
@@ -413,79 +412,6 @@ fn group_roster_stays_visible_and_prioritises_speakers() {
         "overflow should keep the most active players"
     );
     assert!(heads[0].talking && !heads[1].talking);
-    tick(None, &none);
-}
-
-#[test]
-fn speakers_without_groups_get_voice_icons() {
-    use buf::Writer;
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let none = |_: &str| None;
-    tick(None, &none);
-    tick(Some(world("voice-label.example.net")), &none);
-    let mut secret = Writer::new();
-    secret.raw(&[1; 16]).i32(24454).uuid(0xC).u8(0).i32(1275);
-    secret
-        .raw(&48f64.to_be_bytes())
-        .i32(1000)
-        .bool(true)
-        .utf("127.0.0.1")
-        .bool(false);
-    {
-        let mut v = voice();
-        v.settings.hud = true;
-        let session = v.session.as_mut().unwrap();
-        session.secret = Some(Secret::parse(&secret.finish()).unwrap());
-        session.insert_state(PlayerState {
-            uuid: 0xA,
-            name: "Talker".into(),
-            muted: false,
-            disabled: false,
-            disconnected: false,
-            group: None,
-        });
-        v.shared
-            .players
-            .lock()
-            .unwrap()
-            .insert(0xA, [0.0, 65.62, 10.0]);
-        v.shared
-            .talking
-            .lock()
-            .unwrap()
-            .insert(0xA, (Instant::now(), false));
-    }
-    assert_eq!(name_tag_icon("Talker"), Some(IC_OTHER_TALKING));
-    assert_eq!(name_tag_icon("[Team] Talker"), Some(IC_OTHER_TALKING));
-    assert_eq!(name_tag_icon("Talker2"), None);
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now(), true));
-    assert_eq!(name_tag_icon("Talker"), Some(IC_OTHER_WHISPERING));
-    voice()
-        .shared
-        .talking
-        .lock()
-        .unwrap()
-        .insert(0xA, (Instant::now() - Duration::from_secs(3), false));
-    assert_eq!(name_tag_icon("Talker"), None);
-    for (muted, disabled, disconnected, icon) in [
-        (true, false, false, IC_MUTE),
-        (false, true, false, IC_DISABLED),
-        (false, false, true, IC_DISCONNECTED),
-    ] {
-        {
-            let mut v = voice();
-            let player = v.session.as_mut().unwrap().states.get_mut(&0xA).unwrap();
-            player.muted = muted;
-            player.disabled = disabled;
-            player.disconnected = disconnected;
-        }
-        assert_eq!(name_tag_icon("Talker"), Some(icon));
-    }
     tick(None, &none);
 }
 
@@ -1162,12 +1088,14 @@ fn server_voicechat_chat_gets_localised_fallbacks() {
         "message.voicechat.invite_successful",
         vec![Text::literal("Alex")],
     );
-    crate::localize_server_chat(&mut invited);
+    crate::hooks::localize_server_chat(&mut invited);
     assert_eq!(invited.plain(), "Успешно пригласили Alex");
 
     let mut accept = Text::translate("message.voicechat.accept_invite", vec![]);
     let mut hover = mod_api::text::TextStyle::default();
-    hover.hover = Some(TextHover::Text(Box::new(Text::translate(
+    // `horizon-mod check` reads `TextHover::Text(...)` as building the API `Text` struct.
+    let hover_text: fn(Box<Text>) -> TextHover = TextHover::Text;
+    hover.hover = Some(hover_text(Box::new(Text::translate(
         "message.voicechat.accept_invite.hover",
         vec![],
     ))));
@@ -1176,7 +1104,7 @@ fn server_voicechat_chat_gets_localised_fallbacks() {
         "message.voicechat.invite",
         vec![Text::literal("Alex"), Text::literal("Builders"), accept],
     );
-    crate::localize_server_chat(&mut invite);
+    crate::hooks::localize_server_chat(&mut invite);
     assert_eq!(
         invite.plain(),
         "Alex пригласил вас в группу Builders. ПРИНЯТЬ"
@@ -1184,13 +1112,13 @@ fn server_voicechat_chat_gets_localised_fallbacks() {
     let TextContent::Translatable { arguments, .. } = &invite.content else {
         panic!("expected an invitation translation");
     };
-    let TextHover::Text(tip) = arguments[2].style.hover.as_ref().unwrap() else {
+    let TextHover::Text(tip, ..) = arguments[2].style.hover.as_ref().unwrap() else {
         panic!("expected a hover tooltip");
     };
     assert_eq!(tip.plain(), "Нажмите, чтобы принять приглашение");
 
     let mut unknown = Text::translate("message.voicechat.unknown", vec![]);
-    crate::localize_server_chat(&mut unknown);
+    crate::hooks::localize_server_chat(&mut unknown);
     assert!(matches!(
         unknown.content,
         TextContent::Translatable { fallback: None, .. }

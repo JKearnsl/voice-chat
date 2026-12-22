@@ -57,6 +57,12 @@ Press **V** to open the voice controls
 3. Rebuild the instance. The bundled icons are loaded from the mod's assets automatically.
 4. Join a server running Simple Voice Chat and press **V** to open the menu.
 
+Release packages include a minisign signature (`voice_chat.hmod.minisig`). Verify it with the public key in `minisign.pub`:
+
+```sh
+minisign -Vm voice_chat.hmod -p minisign.pub
+```
+
 The server's voice UDP port must be reachable. A server without Simple Voice Chat cannot provide voice connectivity.
 
 ## Privacy and local data
@@ -71,9 +77,10 @@ The local `voice_chat-client.toml` stores audio and interface preferences, selec
 
 - A server running Simple Voice Chat 2.6.x or 2.7.x is required. The protocol version is negotiated automatically for each server.
 - The Simple Voice Chat client mod is not required.
-- The native package must match the Horizon build used by the instance. The current target is declared in `horizon-mod.toml` and validated during the build.
+- The package is portable across Horizon Nightlies while the mod API items it uses stay unchanged. The launcher rebuilds it for a newer build when `uses.json` fits that build, so players do not need a new release for every Nightly.
+- The Horizon build used for building and checking the project is pinned in `horizon-mod.toml`; move the pin intentionally with `cargo horizon-mod update --horizon nightly` when adopting newer APIs.
 
-CI checks Stable Horizon SDK updates and prepares a draft pull request after the test suite and package validation pass.
+CI verifies the pinned build on every change and runs a scheduled compatibility check against the current Nightly.
 
 ## Building from source
 
@@ -92,6 +99,12 @@ cargo horizon-mod build
 ```
 
 The resulting package is written to `target/horizon-mod/voice_chat.hmod`.
+
+To check the package against the current Nightly without moving the pin:
+
+```sh
+cargo horizon-mod fits --build nightly
+```
 
 ## Contributing
 

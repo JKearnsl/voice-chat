@@ -226,9 +226,9 @@ pub fn haar1(x: &mut [f32], n0: usize, stride: usize) {
 #[target_feature(enable = "avx2")]
 unsafe fn haar1_avx2(x: &mut [f32], n0: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
     let n = n0 >> 1;
     let scale = _mm256_set1_ps(core::f32::consts::FRAC_1_SQRT_2);
     let fixup = _mm256_set_epi32(7, 6, 3, 2, 5, 4, 1, 0);
@@ -291,7 +291,7 @@ fn haar1_scalar(x: &mut [f32], n0: usize, stride: usize) {
 
 #[cfg(target_arch = "aarch64")]
 fn haar1_neon(x: &mut [f32], n0: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let n = n0 >> 1;
     let scale = core::f32::consts::FRAC_1_SQRT_2;
@@ -352,7 +352,7 @@ pub fn compute_qn(n: usize, b: i32, offset: i32, pulse_cap: i32, stereo: bool) -
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn stereo_itheta_neon(x: &[f32], y: &[f32], stereo: bool, n: usize) -> i32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut emid = 1e-15f32;
     let mut eside = 1e-15f32;
@@ -1357,7 +1357,7 @@ pub fn quant_partition(
                 } else if let Some(lb) = lowband {
                     #[cfg(target_arch = "aarch64")]
                     unsafe {
-                        use core::arch::aarch64::*;
+                        use crate::neon::*;
                         let n8 = n & !7;
                         let mut i = 0;
                         while i < n8 {
@@ -1845,9 +1845,9 @@ fn prepare_lowband_views(
 #[allow(dead_code)]
 unsafe fn stereo_merge_avx2(x: &mut [f32], y: &mut [f32], mid: f32, side: f32, n: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut i = 0;
 
@@ -1916,7 +1916,7 @@ fn stereo_merge_scalar(x: &mut [f32], y: &mut [f32], mid: f32, side: f32, n: usi
 #[cfg(target_arch = "aarch64")]
 #[allow(dead_code)]
 fn stereo_merge_neon(x: &mut [f32], y: &mut [f32], mid: f32, side: f32, n: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     unsafe {
         let vmid = vdupq_n_f32(mid);
@@ -2458,7 +2458,7 @@ pub fn quant_all_bands(
 
 #[cfg(target_arch = "aarch64")]
 fn compute_band_energy_neon(band: &[f32]) -> f32 {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let n = band.len();
     let mut sum = 1e-27f32;
@@ -2512,9 +2512,9 @@ fn compute_band_energy_neon(band: &[f32]) -> f32 {
 #[target_feature(enable = "avx2,fma")]
 unsafe fn compute_band_energy_avx2(band: &[f32]) -> f32 {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let n = band.len();
     let mut i = 0usize;
@@ -2662,9 +2662,9 @@ pub fn normalise_bands(
 #[target_feature(enable = "avx2")]
 unsafe fn scale_slice_avx2(src: &[f32], dst: &mut [f32], scale: f32, n: usize) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
     let vscale = _mm256_set1_ps(scale);
     let mut i = 0;
 
@@ -2689,7 +2689,7 @@ unsafe fn scale_slice_avx2(src: &[f32], dst: &mut [f32], scale: f32, n: usize) {
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn scale_slice_neon(src: &[f32], dst: &mut [f32], scale: f32, n: usize) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
     let vscale = vdupq_n_f32(scale);
     let mut i = 0;
 
@@ -2772,7 +2772,7 @@ pub fn celt_lcg_rand(seed: u32) -> u32 {
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn renormalise_vector_neon(x: &mut [f32], n: usize, gain: f32) {
-    use core::arch::aarch64::*;
+    use crate::neon::*;
 
     let mut sum_vec = vdupq_n_f32(0.0);
     let mut i = 0;
@@ -2848,9 +2848,9 @@ unsafe fn renormalise_vector_neon(x: &mut [f32], n: usize, gain: f32) {
 #[target_feature(enable = "avx2,fma")]
 unsafe fn renormalise_vector_avx2(x: &mut [f32], n: usize, gain: f32) {
     #[cfg(target_arch = "x86")]
-    use core::arch::x86::*;
+    use crate::x86::*;
     #[cfg(target_arch = "x86_64")]
-    use core::arch::x86_64::*;
+    use crate::x86_64::*;
 
     let mut i = 0usize;
 

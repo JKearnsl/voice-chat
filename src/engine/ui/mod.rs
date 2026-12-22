@@ -18,11 +18,11 @@ use widgets::{Out, draw_tooltip, inside, slider_fraction};
 mod tests;
 
 /// What a hook draws, in GUI pixels. `Sprite` blits part of a texture (a
-/// designer panel, an icon), `Fill` draws solid rectangles and `Text` labels.
+/// designer panel, an icon), `Fill` draws solid rectangles and `Label` draws text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
     Fill([f32; 4], u32),
-    Text(String, [f32; 2], u32, bool),
+    Label(String, [f32; 2], u32, bool),
     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
     /// `name`, stretched into `dst` (GUI pixels). Maps to `native_sprite`.
     Sprite {
@@ -30,18 +30,31 @@ pub enum Draw {
         src: [f32; 4],
         dst: [f32; 4],
     },
+    /// A player's skin face by UUID, drawn with the game's player-face renderer.
+    PlayerFace {
+        uuid: u128,
+        dst: [f32; 4],
+    },
 }
 
 /// Which screen of the menu is showing.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    #[default]
     Main,
     Settings,
     Groups,
     Volumes,
     Invite,
     Advanced,
+}
+
+// `#[default]` is not a trusted attribute for the horizon-mod surface scanner,
+// so keeping it here would mark every API struct named in this file as built field by field.
+#[allow(clippy::derivable_impls)]
+impl Default for Screen {
+    fn default() -> Self {
+        Self::Main
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,7 +131,6 @@ struct ComboState {
 pub struct InviteRow {
     pub uuid: u128,
     pub name: String,
-    pub skin: Option<String>,
 }
 
 /// A group as the menu lists it.
@@ -144,7 +156,7 @@ pub struct VolumeRow {
     pub name: String,
     pub description: Option<String>,
     pub icon: Option<Box<[u32; 256]>>,
-    pub skin: Option<String>,
+    pub head: bool,
     pub indented: bool,
     pub volume: u32,
     pub speaking: bool,

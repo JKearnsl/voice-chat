@@ -22,7 +22,7 @@ mod session;
 mod settings;
 mod voice;
 
-pub use hud::{Head, Line, hud, hud_group, hud_heads, name_tag_icon};
+pub use hud::{Head, Line, hud, hud_group, hud_heads};
 pub use menu::{
     key_char, key_label, menu_char, menu_click, menu_drag, menu_draw, menu_is_open, menu_key,
     menu_open, menu_release, menu_scroll, menu_sync, menu_take_close, take_ui_click,
@@ -33,8 +33,8 @@ pub use settings::{Protocol, Settings};
 use voice::compat_key;
 use voice::voice;
 pub use voice::{
-    ChatNotice, Tick, key, load, mic_queue, mixer, payload, player_uuids, reload, set_language,
-    set_player_skins, settings_buttons, settings_click, take_store, tick, use_sound_card,
+    ChatNotice, Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,
+    settings_click, take_store, tick, use_sound_card,
 };
 
 #[cfg(test)]

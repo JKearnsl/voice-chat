@@ -8,7 +8,6 @@ workflow:
 
 stages:
   - check
-  - update
   - release
 
 default:
@@ -17,10 +16,8 @@ default:
     - docker
   before_script:
     - apt-get update -qq
-    - apt-get install -y --no-install-recommends gh python3
+    - apt-get install -y --no-install-recommends gh python3 libasound2-dev pkg-config minisign
     - scripts/ci/setup.sh
-  after_script:
-    - scripts/ci/github_status.sh "$CI_JOB_STATUS"
   cache:
     when: always
     key:
@@ -44,57 +41,46 @@ verify:
   stage: check
   resource_group: voice-chat
   timeout: 45m
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - when: on_success
   script:
-    - scripts/ci/github_status.sh pending
     - scripts/ci/verify.sh
   artifacts:
-    when: on_success
+    when: always
     expire_in: 7 days
     paths:
       - target/horizon-mod/voice_chat.hmod
+      - target/horizon-mod/native/*/build.log
 
-# The registry_batch schedule runs every three days; other schedules run the daily SDK update.
-sdk_update:
-  stage: update
-  variables:
-    SDK_REQUEST: nightly
-  resource_group: voice-chat
-  timeout: 45m
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main" && $SCHEDULE_KIND != "registry_batch"'
-    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
-      when: manual
-  script:
-    - scripts/ci/github_status.sh pending
-    - scripts/ci/update_sdk.sh
-  artifacts:
-    when: on_success
-    expire_in: 7 days
-    paths:
-      - target/horizon-mod/voice_chat.hmod
-
-registry_update:
-  stage: release
+# Checks the package against the current Nightly without moving the pin or publishing a release.
+nightly_compat:
+  stage: check
   resource_group: voice-chat
   timeout: 15m
-  before_script:
-    - apt-get update -qq
-    - apt-get install -y --no-install-recommends gh python3 git
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main" && $SCHEDULE_KIND == "registry_batch"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_BRANCH == "main"'
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
       when: manual
   script:
-    - scripts/ci/github_status.sh pending
-    - scripts/ci/registry_update.sh
+    - scripts/ci/check_nightly.sh
 
 release:
   stage: release
   resource_group: voice-chat
   timeout: 45m
+  environment:
+    name: release
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "main"'
       when: manual
   script:
-    - scripts/ci/github_status.sh pending
     - scripts/ci/release.sh
+  artifacts:
+    when: on_success
+    expire_in: 7 days
+    paths:
+      - target/horizon-mod/voice_chat.hmod
+      - target/horizon-mod/voice_chat.hmod.minisig
+      - target/horizon-mod/native/*/build.log
