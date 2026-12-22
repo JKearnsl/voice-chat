@@ -57,9 +57,7 @@ printf '%s\n' "$report"
 sha256=$(sha256sum "$package" | cut -d' ' -f1)
 {
     printf '%s\n\n' "$RELEASE_NOTES"
-    printf 'Built against Horizon SDK `%s`.\n\n' "$sdk"
-    printf 'Verified with engine and Opus tests, Clippy, and package validation.\n'
-    printf 'Live server and audio E2E verification must be completed before running this pipeline.\n\n'
+    printf 'Pinned to Horizon SDK `%s`.\n\n' "$sdk"
     if [[ -n "${CI_PIPELINE_URL:-}" ]]; then
         printf 'GitLab pipeline: %s\n' "$CI_PIPELINE_URL"
     fi
