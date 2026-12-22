@@ -19,14 +19,19 @@ default:
     - apt-get install -y --no-install-recommends gh python3 libasound2-dev pkg-config minisign
     - scripts/ci/setup.sh
   cache:
-    when: always
-    key:
-      files:
-        - Cargo.lock
-      prefix: voice-chat-v3
-    paths:
-      - .horizon/
-      - target/
+    - key: voice-chat-sdk-v4
+      fallback_keys:
+        - voice-chat-v3-be5efb046ec6fa0356917278c81383e644fe5016
+      when: always
+      paths:
+        - .horizon/
+    - key:
+        files:
+          - Cargo.lock
+        prefix: voice-chat-v4
+      when: always
+      paths:
+        - target/
 
 variables:
   CARGO_HOME: "$CI_PROJECT_DIR/.horizon/cargo"
@@ -40,7 +45,7 @@ variables:
 verify:
   stage: check
   resource_group: voice-chat
-  timeout: 45m
+  timeout: 75m
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule"'
       when: never
@@ -69,7 +74,7 @@ nightly_compat:
 release:
   stage: release
   resource_group: voice-chat
-  timeout: 45m
+  timeout: 75m
   environment:
     name: release
   rules:

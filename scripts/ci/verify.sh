@@ -18,6 +18,7 @@ toolchain=$(python3 -c 'import json; print(json.load(open(".horizon/sdk/sdk.json
 rustup which --toolchain "$toolchain" rustc >/dev/null 2>&1 || rustup toolchain install "$toolchain" --profile minimal
 rustup target add wasm32-unknown-unknown --toolchain "$toolchain"
 cargo horizon-mod build
+python3 scripts/ci/check_lock_pins.py
 cargo horizon-mod check target/horizon-mod/voice_chat.hmod --json
 sha256sum target/horizon-mod/voice_chat.hmod
 git diff --check
