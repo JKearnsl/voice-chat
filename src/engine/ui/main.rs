@@ -1,5 +1,5 @@
 use super::widgets::*;
-use super::{Action, Menu, Out, Screen, View};
+use super::{Action, Menu, MenuScreen, Out, View};
 use crate::i18n::{fmt, strings};
 use crate::net::Mode;
 
@@ -70,7 +70,7 @@ impl Menu {
             at(3.0),
             iy,
             IC_VOLUMES,
-            Action::Open(Screen::Volumes),
+            Action::Open(MenuScreen::Volumes),
             true,
             strings().player_volumes,
         );
@@ -78,7 +78,7 @@ impl Menu {
             at(4.0),
             iy,
             IC_SETTINGS,
-            Action::Open(Screen::Settings),
+            Action::Open(MenuScreen::Settings),
             true,
             strings().settings,
         );
@@ -86,7 +86,7 @@ impl Menu {
             at(5.0),
             iy,
             IC_GROUPS,
-            Action::Open(Screen::Groups),
+            Action::Open(MenuScreen::Groups),
             in_group,
             strings().groups,
         );

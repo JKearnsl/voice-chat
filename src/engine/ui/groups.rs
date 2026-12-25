@@ -1,5 +1,5 @@
 use super::widgets::*;
-use super::{Action, ComboKind, Field, Menu, Out, Screen, View, Widget};
+use super::{Action, ComboKind, Field, Menu, MenuScreen, Out, View, Widget};
 use crate::i18n::{fmt, strings};
 
 const ROW: f32 = 30.0;
@@ -58,7 +58,7 @@ impl Menu {
                     x + w - 58.0,
                     y + 3.0,
                     IC_INVITE,
-                    Action::Open(Screen::Invite),
+                    Action::Open(MenuScreen::Invite),
                     true,
                     strings().invite,
                 );
