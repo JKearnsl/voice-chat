@@ -110,17 +110,17 @@ fn main_menu_and_sub_screens() {
     assert!(
         m.widgets
             .iter()
-            .any(|w| w.action == Action::Open(Screen::Settings))
+            .any(|w| w.action == Action::Open(MenuScreen::Settings))
     );
     assert!(
         m.widgets
             .iter()
-            .any(|w| w.action == Action::Open(Screen::Groups))
+            .any(|w| w.action == Action::Open(MenuScreen::Groups))
     );
     assert!(
         m.widgets
             .iter()
-            .any(|w| w.action == Action::Open(Screen::Volumes))
+            .any(|w| w.action == Action::Open(MenuScreen::Volumes))
     );
     assert!(
         !texts(&main).iter().any(|x| x.contains('\u{2022}')),
@@ -130,7 +130,7 @@ fn main_menu_and_sub_screens() {
 
     // Settings screen: the sub panel, the device sections, the VU strip
     // and the hotkeys. The strip reports the pointer's handle position.
-    m.act(Action::Open(Screen::Settings));
+    m.act(Action::Open(MenuScreen::Settings));
     let sd = m.draw(&view(), [480.0, 320.0], [0.0, 0.0], &measure);
     assert!(
         sd.iter()
@@ -170,7 +170,7 @@ fn main_menu_and_sub_screens() {
     );
 
     // Groups screen: the groups, their members, and a Join hit area.
-    m.act(Action::Open(Screen::Groups));
+    m.act(Action::Open(MenuScreen::Groups));
     let g = texts(&m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure));
     for want in ["Builders", "Alex", "Secret"] {
         assert!(g.iter().any(|x| x == want), "{want} missing from {g:?}");
@@ -178,7 +178,7 @@ fn main_menu_and_sub_screens() {
     let join = centre(&m, &Action::Join(1));
     assert_eq!(m.hit(join), Some(Action::Join(1)));
 
-    m.act(Action::Open(Screen::Volumes));
+    m.act(Action::Open(MenuScreen::Volumes));
     let volume_draws = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
     assert!(
         volume_draws
@@ -245,7 +245,7 @@ fn main_menu_and_sub_screens() {
 
     // Escape steps back to the main menu, then closes.
     assert_eq!(m.key("key.keyboard.escape", false), None);
-    assert_eq!(m.screen, Screen::Main);
+    assert_eq!(m.screen, MenuScreen::Main);
     assert_eq!(m.key("key.keyboard.escape", false), Some(Action::Close));
 }
 
@@ -255,7 +255,7 @@ fn volume_search_filters_immediately() {
     let measure = |t: &str| t.len() as f32 * 6.0;
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.act(Action::Open(Screen::Volumes));
+    m.act(Action::Open(MenuScreen::Volumes));
     let initial = texts(&m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure));
     assert!(
         initial
@@ -290,7 +290,7 @@ fn settings_cards_fit_regular_and_compact_screens() {
     for (screen_h, panel_h, gap) in [(320.0, 314.0, 4.0), (240.0, 240.0, 2.0)] {
         let mut m = Menu::default();
         m.open(Some('v'));
-        m.screen = Screen::Settings;
+        m.screen = MenuScreen::Settings;
         let draws = m.draw(&view(), [480.0, screen_h], [0.0, 0.0], &measure);
         let mut cards: Vec<[f32; 4]> = draws
             .iter()
@@ -340,7 +340,7 @@ fn group_list_and_create_form_fit_and_navigate() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.screen = Screen::Groups;
+    m.screen = MenuScreen::Groups;
     let measure = |t: &str| t.len() as f32 * 6.0;
     let mut listed = view();
     listed.groups.push(GroupRow {
@@ -418,7 +418,7 @@ fn group_list_and_create_form_fit_and_navigate() {
             .any(|t| t == "Only group members hear each other.")
     );
     m.act(Action::Back);
-    assert!(!m.creating && m.screen == Screen::Groups);
+    assert!(!m.creating && m.screen == MenuScreen::Groups);
     m.act(Action::ShowCreate);
     m.act(Action::CancelCreate);
     assert!(!m.creating && m.focus.is_none());
@@ -429,7 +429,7 @@ fn vu_meter_layers_full_track_veil_and_vanilla_handle() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.screen = Screen::Settings;
+    m.screen = MenuScreen::Settings;
     let measure = |t: &str| t.len() as f32 * 6.0;
     let draws = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
     let (track_index, src, dst) = draws
@@ -490,7 +490,7 @@ fn speech_mode_shows_probability_without_a_draggable_threshold() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.screen = Screen::Settings;
+    m.screen = MenuScreen::Settings;
     let measure = |t: &str| t.len() as f32 * 6.0;
     let mut speech = view();
     speech.settings.activation = crate::Activation::Speech;
@@ -518,7 +518,7 @@ fn advanced_audio_settings_explain_latency_and_expose_all_controls() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.act(Action::Open(Screen::Advanced));
+    m.act(Action::Open(MenuScreen::Advanced));
     let measure = |t: &str| t.len() as f32 * 6.0;
     let draws = m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure);
     let labels = texts(&draws);
@@ -573,7 +573,7 @@ fn invite_list_uses_the_sunken_list_style() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.screen = Screen::Invite;
+    m.screen = MenuScreen::Invite;
     let measure = |t: &str| t.len() as f32 * 6.0;
     let mut invite = view();
     invite.invite_players = vec![
@@ -621,7 +621,7 @@ fn device_dropdown_lists_and_picks() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.screen = Screen::Settings;
+    m.screen = MenuScreen::Settings;
     let measure = |t: &str| t.len() as f32 * 6.0;
     let v = view();
     m.draw(&v, [480.0, 270.0], [-1.0, -1.0], &measure);
@@ -642,7 +642,7 @@ fn device_dropdown_lists_and_picks() {
     m.act(Action::OpenCombo(ComboKind::InputDevice));
     assert_eq!(m.key("key.keyboard.escape", false), None);
     assert!(m.combo.is_none());
-    assert_eq!(m.screen, Screen::Settings);
+    assert_eq!(m.screen, MenuScreen::Settings);
 }
 
 #[test]
@@ -667,7 +667,7 @@ fn activation_method_opens_the_shared_combobox() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.act(Action::Open(Screen::Settings));
+    m.act(Action::Open(MenuScreen::Settings));
     let measure = |t: &str| t.len() as f32 * 6.0;
     let face = m.act(Action::OpenCombo(ComboKind::Activation));
     assert_eq!(face, None);
@@ -696,16 +696,16 @@ fn back_returns_to_parent_screens() {
     crate::i18n::set_language("en_us");
     let mut m = Menu::default();
     m.open(Some('v'));
-    m.act(Action::Open(Screen::Settings));
-    m.act(Action::Open(Screen::Advanced));
+    m.act(Action::Open(MenuScreen::Settings));
+    m.act(Action::Open(MenuScreen::Advanced));
     m.act(Action::Back);
-    assert_eq!(m.screen, Screen::Settings);
-    m.act(Action::Open(Screen::Groups));
-    m.act(Action::Open(Screen::Invite));
+    assert_eq!(m.screen, MenuScreen::Settings);
+    m.act(Action::Open(MenuScreen::Groups));
+    m.act(Action::Open(MenuScreen::Invite));
     m.act(Action::Back);
-    assert_eq!(m.screen, Screen::Groups);
+    assert_eq!(m.screen, MenuScreen::Groups);
     m.act(Action::Back);
-    assert_eq!(m.screen, Screen::Main);
+    assert_eq!(m.screen, MenuScreen::Main);
 }
 
 #[test]
@@ -719,7 +719,7 @@ fn all_hotkeys_are_shown_in_two_columns() {
     for screen_h in [320.0, 240.0] {
         let mut m = Menu::default();
         m.open(Some('v'));
-        m.screen = Screen::Settings;
+        m.screen = MenuScreen::Settings;
         let draws = m.draw(&v, [480.0, screen_h], [0.0, 0.0], &measure);
         let labels = texts(&draws);
         for i in 0..9 {
@@ -886,17 +886,22 @@ fn dump_menu_json() {
         }
     };
     for (file, screen, mouse, size) in [
-        ("main", Screen::Main, [-1.0, -1.0], [480.0, 270.0]),
-        ("settings", Screen::Settings, [0.0, 0.0], [480.0, 270.0]),
+        ("main", MenuScreen::Main, [-1.0, -1.0], [480.0, 270.0]),
+        ("settings", MenuScreen::Settings, [0.0, 0.0], [480.0, 270.0]),
         (
             "settings_compact",
-            Screen::Settings,
+            MenuScreen::Settings,
             [0.0, 0.0],
             [480.0, 240.0],
         ),
-        ("groups", Screen::Groups, [0.0, 0.0], [480.0, 270.0]),
-        ("groups_create", Screen::Groups, [0.0, 0.0], [480.0, 270.0]),
-        ("volumes", Screen::Volumes, [0.0, 0.0], [480.0, 270.0]),
+        ("groups", MenuScreen::Groups, [0.0, 0.0], [480.0, 270.0]),
+        (
+            "groups_create",
+            MenuScreen::Groups,
+            [0.0, 0.0],
+            [480.0, 270.0],
+        ),
+        ("volumes", MenuScreen::Volumes, [0.0, 0.0], [480.0, 270.0]),
     ] {
         let mut m = Menu::default();
         m.open(Some('v'));

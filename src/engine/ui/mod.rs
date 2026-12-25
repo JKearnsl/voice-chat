@@ -39,7 +39,7 @@ pub enum Draw {
 
 /// Which screen of the menu is showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Screen {
+pub enum MenuScreen {
     Main,
     Settings,
     Groups,
@@ -51,7 +51,7 @@ pub enum Screen {
 // `#[default]` is not a trusted attribute for the horizon-mod surface scanner,
 // so keeping it here would mark every API struct named in this file as built field by field.
 #[allow(clippy::derivable_impls)]
-impl Default for Screen {
+impl Default for MenuScreen {
     fn default() -> Self {
         Self::Main
     }
@@ -97,7 +97,7 @@ pub enum Action {
     CancelCreate,
     Close,
     /// Navigate to another screen, handled inside the menu (not by the session).
-    Open(Screen),
+    Open(MenuScreen),
     Back,
 }
 
@@ -207,7 +207,7 @@ const SEARCH_MAX: usize = 48;
 #[derive(Default)]
 pub struct Menu {
     pub open: bool,
-    pub screen: Screen,
+    pub screen: MenuScreen,
     close_requested: bool,
     pub name: String,
     pub password: String,
@@ -232,14 +232,14 @@ pub struct Menu {
 impl Menu {
     pub fn open(&mut self, opened_by: Option<char>) {
         self.open = true;
-        self.screen = Screen::Main;
+        self.screen = MenuScreen::Main;
         self.skip_char = opened_by;
         self.message = None;
     }
 
     pub fn reset(&mut self) {
         self.open = false;
-        self.screen = Screen::Main;
+        self.screen = MenuScreen::Main;
         self.focus = None;
         self.joining = None;
         self.creating = false;
@@ -386,8 +386,8 @@ impl Menu {
                     return None;
                 }
                 // Escape on a sub-screen steps back to the main menu.
-                if self.screen != Screen::Main {
-                    self.screen = Screen::Main;
+                if self.screen != MenuScreen::Main {
+                    self.screen = MenuScreen::Main;
                     return None;
                 }
                 return Some(Action::Close);
@@ -398,9 +398,9 @@ impl Menu {
                 }
             }
             "key.keyboard.tab" => {
-                self.focus = if self.screen == Screen::Volumes {
+                self.focus = if self.screen == MenuScreen::Volumes {
                     Some(Field::Search)
-                } else if self.screen == Screen::Invite {
+                } else if self.screen == MenuScreen::Invite {
                     Some(Field::InviteSearch)
                 } else {
                     match (self.focus, shift) {
@@ -456,12 +456,12 @@ impl Menu {
         };
         out.fill([0.0, 0.0, size[0], size[1]], 0x8000_0000);
         match self.screen {
-            Screen::Main => self.draw_main(&mut out, view, size),
-            Screen::Settings
-            | Screen::Groups
-            | Screen::Volumes
-            | Screen::Invite
-            | Screen::Advanced => self.draw_sub(&mut out, view, size),
+            MenuScreen::Main => self.draw_main(&mut out, view, size),
+            MenuScreen::Settings
+            | MenuScreen::Groups
+            | MenuScreen::Volumes
+            | MenuScreen::Invite
+            | MenuScreen::Advanced => self.draw_sub(&mut out, view, size),
         }
         if let Some(tip) = out.tip.take() {
             draw_tooltip(&mut out, &tip, size);
@@ -471,18 +471,18 @@ impl Menu {
     }
 
     fn draw_sub(&mut self, out: &mut Out<'_>, view: &View, size: [f32; 2]) {
-        let settings = self.screen == Screen::Settings;
+        let settings = self.screen == MenuScreen::Settings;
         let compact = settings && size[1] < 320.0;
         let narrow = matches!(
             self.screen,
-            Screen::Settings | Screen::Volumes | Screen::Invite | Screen::Advanced
+            MenuScreen::Settings | MenuScreen::Volumes | MenuScreen::Invite | MenuScreen::Advanced
         );
         let w = (size[0] - 16.0)
             .min(if narrow { 320.0 } else { 340.0 })
             .max(if narrow { 220.0 } else { 240.0 });
         let h = if settings {
             if compact { 240.0 } else { 314.0 }
-        } else if self.screen == Screen::Advanced {
+        } else if self.screen == MenuScreen::Advanced {
             160.0
         } else {
             (size[1] - 16.0).clamp(216.0, 240.0)
@@ -493,19 +493,19 @@ impl Menu {
 
         let pad = 10.0;
         let title = match self.screen {
-            Screen::Settings => strings().settings,
-            Screen::Groups => strings().groups,
-            Screen::Volumes => strings().player_volumes,
-            Screen::Invite => strings().invite,
-            Screen::Advanced => strings().advanced,
-            Screen::Main => strings().voice_chat,
+            MenuScreen::Settings => strings().settings,
+            MenuScreen::Groups => strings().groups,
+            MenuScreen::Volumes => strings().player_volumes,
+            MenuScreen::Invite => strings().invite,
+            MenuScreen::Advanced => strings().advanced,
+            MenuScreen::Main => strings().voice_chat,
         };
         out.heading(title, x0 + pad, y0 + 7.0);
         if settings {
             out.button(
                 [x0 + w - pad - 102.0, y0 + 5.0, 48.0, 14.0],
                 strings().advanced,
-                Action::Open(Screen::Advanced),
+                Action::Open(MenuScreen::Advanced),
                 None,
             );
         }
@@ -519,14 +519,14 @@ impl Menu {
         let cx = x0 + pad;
         let cw = w - pad * 2.0;
         match self.screen {
-            Screen::Settings => {
+            MenuScreen::Settings => {
                 self.draw_controls(out, view, cx, y0 + 22.0, cw, compact);
             }
-            Screen::Groups => self.draw_groups(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
-            Screen::Volumes => self.draw_volumes(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
-            Screen::Invite => self.draw_invites(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
-            Screen::Advanced => self.draw_advanced(out, view, cx, y0 + 24.0, cw),
-            Screen::Main => {}
+            MenuScreen::Groups => self.draw_groups(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            MenuScreen::Volumes => self.draw_volumes(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            MenuScreen::Invite => self.draw_invites(out, view, cx, y0 + 24.0, cw, y0 + h - 8.0),
+            MenuScreen::Advanced => self.draw_advanced(out, view, cx, y0 + 24.0, cw),
+            MenuScreen::Main => {}
         }
         self.draw_combo(out, view);
     }
@@ -603,9 +603,9 @@ impl Menu {
                     self.creating = false;
                 } else {
                     self.screen = match self.screen {
-                        Screen::Advanced => Screen::Settings,
-                        Screen::Invite => Screen::Groups,
-                        _ => Screen::Main,
+                        MenuScreen::Advanced => MenuScreen::Settings,
+                        MenuScreen::Invite => MenuScreen::Groups,
+                        _ => MenuScreen::Main,
                     };
                 }
                 self.focus = None;

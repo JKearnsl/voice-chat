@@ -182,7 +182,7 @@ impl Voice {
             && *self.shared.status.lock().unwrap() == Status::Connected;
         let recording = self.shared.recording.lock().unwrap().clone();
         let can_invite = connected && session.is_some_and(|session| session.group.is_some());
-        let invite_players = if screen == ui::Screen::Invite {
+        let invite_players = if screen == ui::MenuScreen::Invite {
             session
                 .map(|session| {
                     let own = session.secret.as_ref().map(|secret| secret.player);
@@ -208,13 +208,13 @@ impl Voice {
             Vec::new()
         };
         let mut groups: Vec<ui::GroupRow> = session
-            .filter(|_| matches!(screen, ui::Screen::Main | ui::Screen::Groups))
+            .filter(|_| matches!(screen, ui::MenuScreen::Main | ui::MenuScreen::Groups))
             .map(|s| {
                 let mut members = s.memberships();
                 s.groups
                     .values()
                     .filter(|g| match screen {
-                        ui::Screen::Main => s.group == Some(g.id),
+                        ui::MenuScreen::Main => s.group == Some(g.id),
                         _ => !g.hidden || s.group == Some(g.id),
                     })
                     .map(|g| ui::GroupRow {
@@ -253,17 +253,17 @@ impl Voice {
                 .and_then(|s| s.secret.as_ref())
                 .is_some_and(|s| s.groups),
             groups,
-            hotkeys: if screen == ui::Screen::Settings {
+            hotkeys: if screen == ui::MenuScreen::Settings {
                 hotkeys
             } else {
                 Vec::new()
             },
-            devices: if screen == ui::Screen::Settings {
+            devices: if screen == ui::MenuScreen::Settings {
                 self.device_list.clone().unwrap_or_default()
             } else {
                 Default::default()
             },
-            volume_sources: if screen == ui::Screen::Volumes {
+            volume_sources: if screen == ui::MenuScreen::Volumes {
                 self.volume_sources()
             } else {
                 Vec::new()
@@ -276,9 +276,9 @@ impl Voice {
     /// What a click or Enter in the menu asks of the voice chat.
     pub(super) fn menu_action(&mut self, action: ui::Action) {
         use ui::Action as A;
-        let was_settings = self.menu.screen == ui::Screen::Settings;
+        let was_settings = self.menu.screen == ui::MenuScreen::Settings;
         let action = self.menu.act(action);
-        if was_settings && self.menu.screen != ui::Screen::Settings {
+        if was_settings && self.menu.screen != ui::MenuScreen::Settings {
             self.stop_audio_tests();
         }
         let Some(action) = action else {
@@ -361,7 +361,7 @@ impl Voice {
                     self.commands.push(format!("voicechat invite {name}"));
                     self.menu
                         .say(fmt(strings().invite_sending, &[&name]), false);
-                    self.menu.screen = ui::Screen::Groups;
+                    self.menu.screen = ui::MenuScreen::Groups;
                 }
             }
             A::Join(id) => match group_name(self, id) {
@@ -465,7 +465,7 @@ pub fn menu_draw(
     {
         v.speaker_test = None;
     }
-    if v.menu.screen == ui::Screen::Settings
+    if v.menu.screen == ui::MenuScreen::Settings
         && (v.device_list.is_none()
             || v.devices_scanned
                 .is_none_or(|at| at.elapsed() >= Duration::from_secs(1)))
@@ -473,7 +473,7 @@ pub fn menu_draw(
         v.device_list = Some(audio::list_devices());
         v.devices_scanned = Some(Instant::now());
     }
-    if v.menu.screen == ui::Screen::Volumes {
+    if v.menu.screen == ui::MenuScreen::Volumes {
         if v.volume_order.is_none() {
             v.volume_order = Some(
                 v.volume_sources()

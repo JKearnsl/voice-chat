@@ -95,11 +95,9 @@ pub(crate) fn speaker_frames() -> Vec<Frame> {
         .map(|frame| {
             let pcm = (0..FRAME)
                 .map(|index| {
-                    let position = (frame * FRAME + index) as f32;
-                    let envelope = (position / 96.0)
-                        .min((total - position) / 96.0)
-                        .clamp(0.0, 1.0);
-                    (position * 660.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin()
+                    let offset = (frame * FRAME + index) as f32;
+                    let envelope = (offset / 96.0).min((total - offset) / 96.0).clamp(0.0, 1.0);
+                    (offset * 660.0 * std::f32::consts::TAU / SAMPLE_RATE as f32).sin()
                         * 0.2
                         * envelope
                 })

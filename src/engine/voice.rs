@@ -602,9 +602,9 @@ pub fn key(which: Key, down: bool) {
         Key::Settings | Key::Groups | Key::Volumes if down => {
             v.menu.open(None);
             v.menu.screen = match which {
-                Key::Settings => ui::Screen::Settings,
-                Key::Groups => ui::Screen::Groups,
-                Key::Volumes => ui::Screen::Volumes,
+                Key::Settings => ui::MenuScreen::Settings,
+                Key::Groups => ui::MenuScreen::Groups,
+                Key::Volumes => ui::MenuScreen::Volumes,
                 _ => unreachable!(),
             };
         }

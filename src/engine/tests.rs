@@ -182,11 +182,11 @@ fn shows_other_players_groups() {
         })
     };
     // The hotkeys are on the Settings screen.
-    voice().menu.screen = ui::Screen::Settings;
+    voice().menu.screen = ui::MenuScreen::Settings;
     let sdraws = menu_draw([480.0, 270.0], [0.0, 0.0], &measure, keys.clone());
     assert!(has(&sdraws, "Caps Lock"));
     // The groups are on the Groups screen.
-    voice().menu.screen = ui::Screen::Groups;
+    voice().menu.screen = ui::MenuScreen::Groups;
     let draws = menu_draw([480.0, 270.0], [0.0, 0.0], &measure, keys.clone());
     assert!(has(&draws, "Miners") && has(&draws, "Alex, Me"));
     let join = voice().menu.hit_rect(&ui::Action::Join(0x62)).unwrap();
@@ -329,7 +329,7 @@ fn group_invites_list_only_eligible_players_and_send_the_svc_command() {
     }
     let view = voice().view(Vec::new());
     assert!(view.can_invite, "a group member can open the picker");
-    voice().menu.screen = ui::Screen::Invite;
+    voice().menu.screen = ui::MenuScreen::Invite;
     let view = voice().view(Vec::new());
     assert!(view.can_invite);
     assert_eq!(
@@ -831,7 +831,7 @@ fn volume_sources_prioritise_speakers_activity_and_proximity() {
     assert_eq!(order, vec![4, 3, 2, 1]);
     assert!(rows[0].speaking);
 
-    voice().menu.screen = ui::Screen::Volumes;
+    voice().menu.screen = ui::MenuScreen::Volumes;
     let measure = |text: &str| text.len() as f32 * 6.0;
     menu_draw([480.0, 270.0], [0.0, 0.0], &measure, Vec::new());
     {
@@ -854,9 +854,9 @@ fn volume_sources_prioritise_speakers_activity_and_proximity() {
     let order: Vec<_> = rows.iter().map(|row| row.uuid).collect();
     assert_eq!(order, vec![4, 3, 2, 1], "open list must not reorder");
 
-    voice().menu.screen = ui::Screen::Main;
+    voice().menu.screen = ui::MenuScreen::Main;
     menu_draw([480.0, 270.0], [0.0, 0.0], &measure, Vec::new());
-    voice().menu.screen = ui::Screen::Volumes;
+    voice().menu.screen = ui::MenuScreen::Volumes;
     menu_draw([480.0, 270.0], [0.0, 0.0], &measure, Vec::new());
     let rows = voice().view(Vec::new()).volume_sources;
     let order: Vec<_> = rows.iter().map(|row| row.uuid).collect();
@@ -886,7 +886,7 @@ fn threshold_slider_drags_live_and_saves_on_release() {
     use_sound_card(false);
     tick(None, &|_: &str| None);
     menu_open(Some('v'));
-    voice().menu.screen = ui::Screen::Settings;
+    voice().menu.screen = ui::MenuScreen::Settings;
     let measure = |t: &str| t.len() as f32 * 6.0;
     menu_draw([480.0, 270.0], [0.0, 0.0], &measure, Vec::new());
     let track = voice()
@@ -960,9 +960,9 @@ fn dedicated_hotkeys_open_screens_and_toggle_hud_without_defaults() {
         assert!(i18n::game_translation(entry.1).is_some());
     }
     for (action, screen) in [
-        (Key::Settings, ui::Screen::Settings),
-        (Key::Groups, ui::Screen::Groups),
-        (Key::Volumes, ui::Screen::Volumes),
+        (Key::Settings, ui::MenuScreen::Settings),
+        (Key::Groups, ui::MenuScreen::Groups),
+        (Key::Volumes, ui::MenuScreen::Volumes),
     ] {
         key(action, true);
         assert!(menu_is_open());
@@ -995,7 +995,7 @@ fn audio_tests_stop_on_navigation_close_and_device_changes() {
             output: Ok("test speakers".into()),
         };
         v.menu.open(None);
-        v.menu.screen = ui::Screen::Settings;
+        v.menu.screen = ui::MenuScreen::Settings;
         v.menu_action(ui::Action::ToggleMicTest);
     }
     assert!(voice().mic_test.is_some());
