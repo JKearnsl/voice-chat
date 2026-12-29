@@ -418,26 +418,18 @@ fn mic_loop(
     while !stop.load(Ordering::Relaxed) {
         let frame: Vec<f32> = {
             let mut q = mic.samples.lock().unwrap();
-            if q.len() < FRAME {
+            while q.len() < FRAME && !stop.load(Ordering::Relaxed) {
                 q = mic
                     .ready
                     .wait_timeout(q, Duration::from_millis(100))
                     .unwrap()
                     .0;
             }
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
             if q.len() < FRAME {
                 drop(q);
-                if sending {
-                    send(&Out::Mic {
-                        data: Vec::new(),
-                        sequence,
-                        whispering: false,
-                    });
-                    sequence += 1;
-                    encoder.reset();
-                    sending = false;
-                    hold = 0;
-                }
                 shared.transmitting.store(false, Ordering::Relaxed);
                 shared
                     .mic_level
@@ -573,6 +565,75 @@ mod tests {
             channel.accept(sound(sequence), now);
             assert!(channel.pending.len() <= 8);
         }
+    }
+
+    #[test]
+    fn microphone_waits_for_a_full_frame_without_stopping() {
+        use crate::buf::PacketReader;
+
+        fn receive(socket: &UdpSocket, link: &Link, timeout: Duration) -> Option<(Vec<u8>, i64)> {
+            socket.set_read_timeout(Some(timeout)).unwrap();
+            let mut datagram = [0u8; 2048];
+            let n = socket.recv(&mut datagram).ok()?;
+            let mut reader = PacketReader::new(&datagram[..n]);
+            assert_eq!(reader.u8().unwrap(), crate::proto::MAGIC);
+            reader.uuid().unwrap();
+            let sealed = reader.byte_array(crate::proto::MAX_PACKET).unwrap();
+            let plain = link.crypt.decrypt(sealed).unwrap();
+            let mut reader = PacketReader::new(&plain);
+            assert_eq!(reader.u8().unwrap(), 1);
+            let data = reader.byte_array(crate::proto::MAX_OPUS).unwrap().to_vec();
+            Some((data, reader.i64().unwrap()))
+        }
+
+        let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.connect(receiver.local_addr().unwrap()).unwrap();
+        let link = Link::new(Secret {
+            compat: crate::proto::COMPAT_26,
+            key: [7; 16],
+            connection_id: None,
+            port: receiver.local_addr().unwrap().port(),
+            player: 1,
+            codec: 0,
+            mtu: 1275,
+            distance: 48.0,
+            keep_alive: 1000,
+            groups: true,
+            voice_host: String::new(),
+            allow_recording: false,
+        });
+        let shared = Shared::default();
+        shared.controls.lock().unwrap().ptt = true;
+        let mic = MicQueue::default();
+        let stop = AtomicBool::new(false);
+        let connected = AtomicBool::new(true);
+        let (prime, partial, full) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                mic_loop(&sender, &link, &shared, &mic, &stop, &connected);
+            });
+            mic.push(&[0.25; FRAME]);
+            let prime = receive(&receiver, &link, Duration::from_secs(2));
+            mic.push(&[0.25; FRAME / 2]);
+            let partial = receive(&receiver, &link, Duration::from_millis(150));
+            mic.push(&[0.25; FRAME / 2]);
+            let full = receive(&receiver, &link, Duration::from_secs(2));
+            stop.store(true, Ordering::Relaxed);
+            mic.push(&[0.0; FRAME]);
+            worker.join().unwrap();
+            (prime, partial, full)
+        });
+
+        let (prime, prime_sequence) = prime.expect("initial audio packet");
+        assert!(!prime.is_empty());
+        assert_eq!(prime_sequence, 0);
+        assert!(
+            partial.is_none(),
+            "a partial frame must not emit a stop packet: {partial:?}"
+        );
+        let (full, full_sequence) = full.expect("audio after both partial chunks");
+        assert!(!full.is_empty());
+        assert_eq!(full_sequence, 1);
     }
 
     #[test]
