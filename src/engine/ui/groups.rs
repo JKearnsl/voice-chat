@@ -84,6 +84,11 @@ impl Menu {
         out.fill([x + 1.0, y + 1.0, w - 2.0, list_h - 2.0], 0xF018_181C);
         let fits = (((list_h - 2.0) / ROW).floor().max(1.0)) as usize;
         let scroll = self.scroll.min(view.groups.len().saturating_sub(fits));
+        out.scroll_area(
+            [x, y, w, list_h],
+            scroll as f32 * ROW,
+            view.groups.len().saturating_sub(fits) as f32 * ROW,
+        );
 
         if view.groups.is_empty() {
             out.sprite(
@@ -209,6 +214,11 @@ impl Menu {
         out.fill([x + 1.0, y + 1.0, w - 2.0, list_h - 2.0], 0xF018_181C);
         let fits = (((list_h - 2.0) / INVITE_ROW).floor().max(1.0)) as usize;
         let scroll = self.scroll.min(players.len().saturating_sub(fits));
+        out.scroll_area(
+            [x, y, w, list_h],
+            scroll as f32 * INVITE_ROW,
+            players.len().saturating_sub(fits) as f32 * INVITE_ROW,
+        );
         if players.is_empty() {
             out.sprite(
                 IC_INVITE,
@@ -242,6 +252,7 @@ impl Menu {
                 [x + 33.0, ry + 11.0],
                 0xFFFF_FFFF,
             );
+            out.focus_target(row, mod_api::FocusKind::Row);
             out.widgets.push(Widget {
                 rect: row,
                 action: Action::Invite(player.uuid),

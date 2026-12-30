@@ -489,6 +489,26 @@ pub fn menu_draw(
     v.menu.draw(&view, size, mouse, measure)
 }
 
+pub fn menu_draw_native(
+    host: &dyn mod_api::ClientHost,
+    size: [f32; 2],
+    mouse: [f32; 2],
+    measure: &dyn Fn(&str) -> f32,
+    hotkeys: Vec<(String, String)>,
+) -> Vec<ui::Draw> {
+    let draws = menu_draw(size, mouse, measure, hotkeys);
+    voice().menu.sync_native(host);
+    draws
+}
+
+pub fn menu_draw_widgets(
+    host: &dyn mod_api::ClientHost,
+    draw: &mut dyn mod_api::DrawContext,
+    mouse: [f32; 2],
+) {
+    voice().menu.draw_native(host, draw, mouse);
+}
+
 pub fn menu_click(at: [f32; 2]) {
     let mut v = voice();
     if let Some(action) = v.menu.hit(at) {
@@ -496,6 +516,23 @@ pub fn menu_click(at: [f32; 2]) {
             v.ui_click = true;
         }
         v.menu_action(action);
+    }
+}
+
+pub fn menu_click_native(
+    host: &dyn mod_api::ClientHost,
+    at: [f32; 2],
+    button: i32,
+    modifiers: u32,
+) {
+    let mut v = voice();
+    let input = v.menu.native_mouse_pressed(host, at, button, modifiers);
+    if let Some(action) = input.action {
+        v.menu_action(action);
+    }
+    if !input.handled {
+        drop(v);
+        menu_click(at);
     }
 }
 
@@ -519,11 +556,22 @@ pub fn menu_drag(at: [f32; 2]) {
     }
 }
 
+pub fn menu_drag_native(host: &dyn mod_api::ClientHost, at: [f32; 2], button: i32) {
+    if !voice().menu.native_mouse_dragged(host, at, button) {
+        menu_drag(at);
+    }
+}
+
 pub fn menu_release() {
     let mut v = voice();
     if v.menu.end_drag() {
         v.save();
     }
+}
+
+pub fn menu_release_native(button: i32) {
+    voice().menu.native_mouse_released(button);
+    menu_release();
 }
 
 /// A key on the menu: `menu_key` (the open key) closes it unless a field
@@ -539,8 +587,39 @@ pub fn menu_key(key: &str, shift: bool, menu_key: &str) {
     }
 }
 
+pub fn menu_key_native(host: &dyn mod_api::ClientHost, key: &str, modifiers: u32, menu_key: &str) {
+    let mut v = voice();
+    if key == menu_key && !v.menu.typing() {
+        v.menu.close();
+        return;
+    }
+    let input = v.menu.native_key(host, key, modifiers);
+    if let Some(action) = input.action {
+        v.menu_action(action);
+    }
+    if !input.handled
+        && let Some(action) = v.menu.key(key, modifiers & 1 != 0)
+    {
+        v.menu_action(action);
+    }
+}
+
 pub fn menu_char(c: char) {
     voice().menu.char_typed(c);
+}
+
+pub fn menu_char_native(host: &dyn mod_api::ClientHost, c: char) {
+    let mut v = voice();
+    if v.menu.skip_open_char(c) {
+        return;
+    }
+    let input = v.menu.native_char(host, c);
+    if let Some(action) = input.action {
+        v.menu_action(action);
+    }
+    if !input.handled {
+        v.menu.char_typed(c);
+    }
 }
 
 pub fn menu_scroll(steps: f64) {

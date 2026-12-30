@@ -25,8 +25,10 @@ mod voice;
 
 pub use hud::{Head, Line, hud, hud_group, hud_heads};
 pub use menu::{
-    key_char, key_label, menu_char, menu_click, menu_drag, menu_draw, menu_is_open, menu_key,
-    menu_open, menu_release, menu_scroll, menu_sync, menu_take_close, take_ui_click,
+    key_char, key_label, menu_char, menu_char_native, menu_click, menu_click_native, menu_drag,
+    menu_drag_native, menu_draw, menu_draw_native, menu_draw_widgets, menu_is_open, menu_key,
+    menu_key_native, menu_open, menu_release, menu_release_native, menu_scroll, menu_sync,
+    menu_take_close, take_ui_click,
 };
 pub use net::{Activation, SpatialMode};
 pub use playback::{
