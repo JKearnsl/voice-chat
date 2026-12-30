@@ -4,6 +4,7 @@ use crate::audio::{AudioIo, Devices, MicQueue, testing};
 use crate::i18n::{self, fmt, strings};
 use crate::mix::Mixer;
 use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status, UdpSocketFactory};
+use crate::playback::{Playback, PlaybackRouter};
 use crate::proto::{self, Group, PlayerState, Secret};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -47,6 +48,7 @@ pub(super) struct Voice {
     pub(super) chat: Vec<ChatNotice>,
     pub(super) shared: Arc<Shared>,
     pub(super) mixer: Arc<Mutex<Mixer>>,
+    pub(super) playback: Arc<PlaybackRouter>,
     pub(super) mic: Arc<MicQueue>,
     pub(super) devices: Arc<Mutex<Devices>>,
     pub(super) redirect: Option<Redirect>,
@@ -62,6 +64,8 @@ pub(super) struct Voice {
 
 pub(super) fn voice() -> MutexGuard<'static, Voice> {
     static VOICE: LazyLock<Mutex<Voice>> = LazyLock::new(|| {
+        let mixer = Arc::new(Mutex::new(Mixer::default()));
+        let playback = Arc::new(PlaybackRouter::new(mixer.clone()));
         Mutex::new(Voice {
             settings: Settings::default(),
             loaded: false,
@@ -71,7 +75,8 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             store: Vec::new(),
             chat: Vec::new(),
             shared: Arc::default(),
-            mixer: Arc::default(),
+            mixer,
+            playback,
             mic: Arc::default(),
             devices: Arc::new(Mutex::new(Devices::default())),
             redirect: None,
@@ -150,6 +155,7 @@ impl Voice {
             .lock()
             .unwrap()
             .set_prebuffer(s.output_buffer as usize);
+        self.playback.set_output_device(s.output_device.clone());
     }
 
     pub(super) fn save(&mut self) {
@@ -364,6 +370,7 @@ impl Voice {
         self.shared.sources.lock().unwrap().clear();
         *self.shared.status.lock().unwrap() = Status::Idle;
         *self.shared.mic_error.lock().unwrap() = None;
+        self.playback.clear();
         self.mixer.lock().unwrap().clear();
     }
 
@@ -403,7 +410,7 @@ impl Voice {
                 redirect,
                 socket,
                 self.shared.clone(),
-                self.mixer.clone(),
+                self.playback.clone(),
                 self.mic.clone(),
             )
         }) {

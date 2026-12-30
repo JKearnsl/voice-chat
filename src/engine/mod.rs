@@ -11,6 +11,7 @@ pub mod i18n;
 pub mod mix;
 pub mod net;
 pub mod opus;
+pub mod playback;
 pub mod proto;
 pub(crate) mod recording;
 pub mod ui;
@@ -28,6 +29,9 @@ pub use menu::{
     menu_open, menu_release, menu_scroll, menu_sync, menu_take_close, take_ui_click,
 };
 pub use net::{Activation, SpatialMode};
+pub use playback::{
+    complete_open as playback_open_complete, open_requests as playback_open_requests,
+};
 pub use settings::{Protocol, Settings};
 #[cfg(test)]
 use voice::compat_key;

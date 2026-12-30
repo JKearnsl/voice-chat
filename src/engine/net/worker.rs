@@ -4,8 +4,9 @@ use super::{
 };
 use crate::audio::MicQueue;
 use crate::audio::processing::{MicProcessor, voice_activated};
-use crate::mix::{Frame, Mixer, attenuation, spatial};
+use crate::mix::{attenuation, spatial};
 use crate::opus::{Decoder, Encoder, FRAME};
+use crate::playback::{Placement, Playback, PlaybackFrame};
 use crate::proto::{In, Link, Out, Secret, Sound, SoundKind};
 use mod_api::{MAX_UDP_DATAGRAM, MAX_UDP_POLL, UdpDatagram, UdpSocketRef};
 use std::collections::{BTreeMap, HashMap};
@@ -97,7 +98,7 @@ pub(super) struct Worker {
     pub redirect: Redirect,
     pub socket: UdpSocketRef,
     pub shared: Arc<Shared>,
-    pub mixer: Arc<Mutex<Mixer>>,
+    pub playback: Arc<dyn Playback>,
     pub mic: Arc<MicQueue>,
     pub generation: u64,
 }
@@ -109,12 +110,12 @@ pub(super) fn run(worker: Worker) -> Result<(), String> {
         redirect,
         socket,
         shared,
-        mixer,
+        playback,
         mic,
         generation,
     } = worker;
     let shared = &shared;
-    let mixer = &mixer;
+    let playback = &playback;
     // The game connected to the SRV target, if any: so does the voice.
     let (game_host, _) = redirect(&server_host, server_port);
     let (host, port) = secret.voice_address(&game_host);
@@ -198,7 +199,7 @@ pub(super) fn run(worker: Worker) -> Result<(), String> {
                 In::Ping { id, timestamp } => send(&Out::Ping { id, timestamp }),
                 In::Sound(sound) => {
                     if !shared.controls.lock().unwrap().disabled {
-                        play(sound, own, shared, mixer, &mut channels);
+                        play(sound, own, shared, playback.as_ref(), &mut channels);
                     }
                 }
             }
@@ -310,24 +311,46 @@ fn spatial_gains(
     }
 }
 
+fn positioned_output(
+    mode: SpatialMode,
+    listener: &crate::mix::Listener,
+    at: [f64; 3],
+    distance: f32,
+    volume: f32,
+) -> Option<([f32; 2], Placement, f32)> {
+    let gain = spatial_gains(mode, listener, at, distance)?;
+    let (placement, stream_volume) = match mode {
+        SpatialMode::Normal => (
+            Placement::At {
+                position: at,
+                range: distance,
+            },
+            volume,
+        ),
+        SpatialMode::Reduced => (Placement::Flat, volume * gain[0]),
+        SpatialMode::Disabled => (Placement::Flat, volume),
+    };
+    Some((gain.map(|g| g * volume), placement, stream_volume))
+}
+
 /// `AudioChannel.run` and `writeToSpeaker`: decode in order, conceal what
 /// was lost, and place the voice where its sender is.
 fn play(
     s: Sound,
     own: u128,
     shared: &Shared,
-    mixer: &Mutex<Mixer>,
+    playback: &dyn Playback,
     channels: &mut HashMap<u128, Channel>,
 ) {
     let reorder = shared.controls.lock().unwrap().packet_buffering;
-    play_with_buffer(s, own, shared, mixer, channels, reorder);
+    play_with_buffer(s, own, shared, playback, channels, reorder);
 }
 
 fn play_with_buffer(
     s: Sound,
     own: u128,
     shared: &Shared,
-    mixer: &Mutex<Mixer>,
+    playback: &dyn Playback,
     channels: &mut HashMap<u128, Channel>,
     reorder: bool,
 ) {
@@ -353,14 +376,14 @@ fn play_with_buffer(
         ch.pending.clear();
         ch.pending_since = None;
         ch.decoder.reset();
-        mixer.lock().unwrap().end(s.channel);
+        playback.end(s.channel);
         shared.talking.lock().unwrap().remove(&s.sender);
         return;
     }
     if reorder && s.sequence >= 0 {
         let pending = ch.accept(s, now);
         for sound in pending {
-            play_with_buffer(sound, own, shared, mixer, channels, false);
+            play_with_buffer(sound, own, shared, playback, channels, false);
         }
         return;
     }
@@ -413,35 +436,46 @@ fn play_with_buffer(
             }
         }
     }
-    let (volume, listener, mode) = {
+    let (volume, listener, mode, output_buffer) = {
         let c = shared.controls.lock().unwrap();
         let parents = shared.category_parents.lock().unwrap();
         let volume = source_volume(&c, &parents, s.sender, s.category.as_deref());
         let mode = c.spatial_mode;
-        (volume, *shared.listener.lock().unwrap(), mode)
+        (
+            volume,
+            *shared.listener.lock().unwrap(),
+            mode,
+            c.output_buffer,
+        )
     };
-    let gain = match s.kind {
-        SoundKind::Group => Some([1.0, 1.0]),
-        SoundKind::Entity { .. } if s.sender == own => Some([1.0, 1.0]),
+    let output = match s.kind {
+        SoundKind::Entity { .. } if s.sender == own => {
+            Some(([volume, volume], Placement::Flat, volume))
+        }
+        SoundKind::Group => Some(([volume, volume], Placement::Flat, volume)),
         SoundKind::Entity { distance, .. } => {
             let at = shared.players.lock().unwrap().get(&s.sender).copied();
-            at.and_then(|at| spatial_gains(mode, &listener, at, distance))
+            at.and_then(|at| positioned_output(mode, &listener, at, distance, volume))
         }
-        SoundKind::Location { at, distance } => spatial_gains(mode, &listener, at, distance),
+        SoundKind::Location { at, distance } => {
+            positioned_output(mode, &listener, at, distance, volume)
+        }
     };
-    let Some(gain) = gain else { return };
-    let gain = gain.map(|g| g * volume);
-    let mut m = mixer.lock().unwrap();
-    for f in frames {
-        m.push(
+    let Some((gain, placement, stream_volume)) = output else {
+        return;
+    };
+    for pcm in frames {
+        playback.push(
             s.channel,
-            Frame {
-                pcm: f.iter().map(|&v| f32::from(v) / 32768.0).collect(),
+            PlaybackFrame {
+                pcm,
                 gain,
+                volume: stream_volume,
+                placement,
+                prebuffer_ms: output_buffer as u32 * 20,
             },
         );
     }
-    drop(m);
     if gain.iter().any(|g| *g > 0.0) {
         let whispering = matches!(
             s.kind,

@@ -50,6 +50,12 @@ impl Hooks for VoiceChat {
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut mod_api::ClientTickPreEvent) {
+        for request in vc::playback_open_requests() {
+            let result = host
+                .open_audio_stream(&request.spec)
+                .map_err(|error| error.to_string());
+            vc::playback_open_complete(request.id, result);
+        }
         if let Some(language) = host.client_session().client_language() {
             vc::set_language(&language);
         }
