@@ -141,9 +141,13 @@ impl Hooks for VoiceChat {
         config::save(host);
     }
 
-    fn client_packet(&self, _: &mut dyn ClientHost, event: &mut mod_api::ClientPacketEvent<'_>) {
+    fn client_packet(&self, host: &mut dyn ClientHost, event: &mut mod_api::ClientPacketEvent<'_>) {
         if let Some(payload) = &event.packet.custom_payload {
-            vc::payload(&payload.channel, &payload.data);
+            let open_udp_socket = || {
+                host.open_udp_socket()
+                    .map_err(|e| format!("no UDP socket: {e}"))
+            };
+            vc::payload(&payload.channel, &payload.data, &open_udp_socket);
         }
     }
 

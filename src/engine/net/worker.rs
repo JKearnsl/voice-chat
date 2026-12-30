@@ -7,8 +7,9 @@ use crate::audio::processing::{MicProcessor, voice_activated};
 use crate::mix::{Frame, Mixer, attenuation, spatial};
 use crate::opus::{Decoder, Encoder, FRAME};
 use crate::proto::{In, Link, Out, Secret, Sound, SoundKind};
+use mod_api::{MAX_UDP_DATAGRAM, MAX_UDP_POLL, UdpDatagram, UdpSocketRef};
 use std::collections::{BTreeMap, HashMap};
-use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -26,31 +27,99 @@ fn resolve(host: &str, port: u16) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("unknown voice host {host}"))
 }
 
-pub(super) fn run(
-    secret: Secret,
-    (server_host, server_port): (String, u16),
-    redirect: Redirect,
-    shared: &Arc<Shared>,
-    mixer: &Arc<Mutex<Mixer>>,
-    mic: Arc<MicQueue>,
-    generation: u64,
-) -> Result<(), String> {
+struct Transport {
+    socket: UdpSocketRef,
+    peer: SocketAddr,
+    destination: String,
+    error: Mutex<Option<String>>,
+}
+
+impl Transport {
+    fn new(socket: UdpSocketRef, peer: SocketAddr) -> Self {
+        Self {
+            socket,
+            peer,
+            destination: peer.to_string(),
+            error: Mutex::new(None),
+        }
+    }
+
+    fn send(&self, link: &Link, packet: &Out) {
+        if self.error.lock().unwrap().is_some() {
+            return;
+        }
+        let bytes = link.write(packet);
+        let result = if bytes.len() > MAX_UDP_DATAGRAM {
+            Err(format!(
+                "voice packet is too large for UDP: {} bytes",
+                bytes.len()
+            ))
+        } else {
+            match self.socket.send_to(&self.destination, &bytes) {
+                Ok(sent) if sent as usize == bytes.len() => Ok(()),
+                Ok(sent) => Err(format!("incomplete voice UDP send: {sent}/{}", bytes.len())),
+                Err(e) => Err(format!("voice UDP send failed: {e:?}")),
+            }
+        };
+        if let Err(error) = result {
+            let mut slot = self.error.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(error);
+            }
+        }
+    }
+
+    fn error(&self) -> Option<String> {
+        self.error.lock().unwrap().clone()
+    }
+
+    fn poll(&self) -> Vec<UdpDatagram> {
+        let mut received = Vec::new();
+        loop {
+            let datagrams = self.socket.poll();
+            let full = datagrams.len() == MAX_UDP_POLL;
+            received.extend(datagrams.into_iter().filter(|datagram| {
+                datagram
+                    .source
+                    .parse::<SocketAddr>()
+                    .is_ok_and(|source| source == self.peer)
+            }));
+            if !full {
+                return received;
+            }
+        }
+    }
+}
+
+pub(super) struct Worker {
+    pub secret: Secret,
+    pub server: (String, u16),
+    pub redirect: Redirect,
+    pub socket: UdpSocketRef,
+    pub shared: Arc<Shared>,
+    pub mixer: Arc<Mutex<Mixer>>,
+    pub mic: Arc<MicQueue>,
+    pub generation: u64,
+}
+
+pub(super) fn run(worker: Worker) -> Result<(), String> {
+    let Worker {
+        secret,
+        server: (server_host, server_port),
+        redirect,
+        socket,
+        shared,
+        mixer,
+        mic,
+        generation,
+    } = worker;
+    let shared = &shared;
+    let mixer = &mixer;
     // The game connected to the SRV target, if any: so does the voice.
     let (game_host, _) = redirect(&server_host, server_port);
     let (host, port) = secret.voice_address(&game_host);
     let addr = resolve(&host, port)?;
-    let socket = UdpSocket::bind(if addr.is_ipv4() {
-        "0.0.0.0:0"
-    } else {
-        "[::]:0"
-    })
-    .map_err(|e| format!("no UDP socket: {e}"))?;
-    socket
-        .connect(addr)
-        .map_err(|e| format!("voice server {addr}: {e}"))?;
-    socket
-        .set_read_timeout(Some(Duration::from_millis(50)))
-        .map_err(|e| e.to_string())?;
+    let transport = Arc::new(Transport::new(socket, addr));
     let keep_alive = Duration::from_millis(u64::from(secret.keep_alive) * 10);
     let own = secret.player;
     let link = Arc::new(Link::new(secret));
@@ -59,8 +128,8 @@ pub(super) fn run(
     // The mic thread stops with this one, whatever ends it.
     let quit = Arc::new(AtomicBool::new(false));
     let mic_thread = {
-        let (socket, link, shared, connected, quit) = (
-            socket.try_clone().map_err(|e| e.to_string())?,
+        let (transport, link, shared, connected, quit) = (
+            transport.clone(),
             link.clone(),
             shared.clone(),
             connected.clone(),
@@ -68,21 +137,24 @@ pub(super) fn run(
         );
         std::thread::Builder::new()
             .name("voice_chat-mic".into())
-            .spawn(move || mic_loop(&socket, &link, &shared, &mic, &quit, &connected))
+            .spawn(move || mic_loop(&transport, &link, &shared, &mic, &quit, &connected))
             .map_err(|e| format!("starting microphone thread: {e}"))?
     };
 
-    let send = |p: &Out| {
-        let _ = socket.send(&link.write(p));
-    };
+    let send = |p: &Out| transport.send(&link, p);
     let mut authenticated = false;
     let mut last_try: Option<Instant> = None;
     let mut last_keep_alive = Instant::now();
     let mut channels: HashMap<u128, Channel> = HashMap::new();
-    let mut buf = vec![0u8; 4096];
     let result = loop {
         if shared.connection.load(Ordering::Relaxed) != generation {
             break Ok(());
+        }
+        if let Some(error) = transport.error() {
+            break Err(error);
+        }
+        if transport.socket.is_closed() {
+            break Err("the voice UDP socket was closed".into());
         }
         let now = Instant::now();
         if !connected.load(Ordering::Relaxed) {
@@ -99,38 +171,40 @@ pub(super) fn run(
         }
         shared.prune(now);
         channels.retain(|_, c| now - c.used < SOURCE_IDLE);
-        let n = match socket.recv(&mut buf) {
-            Ok(n) => n,
-            // Timeouts, and ICMP's "unreachable" until the server is up.
-            Err(_) => continue,
-        };
-        let Ok(Some(packet)) = link.read(&buf[..n]) else {
-            continue;
-        };
-        match packet {
-            In::AuthenticateAck { nonce } => {
-                if !authenticated {
-                    authenticated = true;
-                    *link.nonce.lock().unwrap() = nonce;
-                    last_try = None;
+        let datagrams = transport.poll();
+        let received = !datagrams.is_empty();
+        for datagram in datagrams {
+            let Ok(Some(packet)) = link.read(&datagram.bytes) else {
+                continue;
+            };
+            match packet {
+                In::AuthenticateAck { nonce } => {
+                    if !authenticated {
+                        authenticated = true;
+                        *link.nonce.lock().unwrap() = nonce;
+                        last_try = None;
+                    }
                 }
-            }
-            In::ConnectionCheckAck => {
-                if authenticated && !connected.swap(true, Ordering::Relaxed) {
-                    shared.set_status(Status::Connected);
+                In::ConnectionCheckAck => {
+                    if authenticated && !connected.swap(true, Ordering::Relaxed) {
+                        shared.set_status(Status::Connected);
+                        last_keep_alive = now;
+                    }
+                }
+                In::KeepAlive => {
                     last_keep_alive = now;
+                    send(&Out::KeepAlive);
+                }
+                In::Ping { id, timestamp } => send(&Out::Ping { id, timestamp }),
+                In::Sound(sound) => {
+                    if !shared.controls.lock().unwrap().disabled {
+                        play(sound, own, shared, mixer, &mut channels);
+                    }
                 }
             }
-            In::KeepAlive => {
-                last_keep_alive = now;
-                send(&Out::KeepAlive);
-            }
-            In::Ping { id, timestamp } => send(&Out::Ping { id, timestamp }),
-            In::Sound(sound) => {
-                if !shared.controls.lock().unwrap().disabled {
-                    play(sound, own, shared, mixer, &mut channels);
-                }
-            }
+        }
+        if !received {
+            std::thread::sleep(Duration::from_millis(1));
         }
     };
     connected.store(false, Ordering::Relaxed);
@@ -394,7 +468,7 @@ fn play_with_buffer(
 /// `MicThread`: each 20 ms frame of the microphone, sent while push to talk
 /// is held or voice activation accepts it, and a little after.
 fn mic_loop(
-    socket: &UdpSocket,
+    transport: &Transport,
     link: &Link,
     shared: &Shared,
     mic: &MicQueue,
@@ -412,9 +486,7 @@ fn mic_loop(
     let mut sequence: i64 = 0;
     let mut sending = false;
     let mut hold = 0u32;
-    let send = |p: &Out| {
-        let _ = socket.send(&link.write(p));
-    };
+    let send = |p: &Out| transport.send(link, p);
     while !stop.load(Ordering::Relaxed) {
         let frame: Vec<f32> = {
             let mut q = mic.samples.lock().unwrap();
@@ -503,6 +575,101 @@ fn mic_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mod_api::{UdpDatagramSocket, UdpSendError};
+    use std::collections::VecDeque;
+    use std::net::UdpSocket;
+
+    struct TestSocket(UdpSocket);
+
+    impl UdpDatagramSocket for TestSocket {
+        fn local_addr(&self) -> String {
+            self.0.local_addr().unwrap().to_string()
+        }
+
+        fn send_to(&self, destination: &str, bytes: &[u8]) -> Result<u32, UdpSendError> {
+            self.0
+                .send_to(bytes, destination)
+                .map(|sent| sent as u32)
+                .map_err(|_| UdpSendError::Failed)
+        }
+
+        fn poll(&self) -> Vec<UdpDatagram> {
+            let mut out = Vec::new();
+            let mut buf = [0u8; MAX_UDP_DATAGRAM];
+            while out.len() < MAX_UDP_POLL {
+                match self.0.recv_from(&mut buf) {
+                    Ok((n, source)) => {
+                        out.push(UdpDatagram::new(source.to_string(), buf[..n].to_vec()))
+                    }
+                    Err(_) => break,
+                }
+            }
+            out
+        }
+
+        fn is_closed(&self) -> bool {
+            false
+        }
+
+        fn close(&self) {}
+    }
+
+    fn test_socket(socket: UdpSocket) -> UdpSocketRef {
+        socket.set_nonblocking(true).unwrap();
+        Arc::new(TestSocket(socket))
+    }
+
+    fn test_link(port: u16) -> Link {
+        Link::new(Secret {
+            compat: crate::proto::COMPAT_26,
+            key: [7; 16],
+            connection_id: None,
+            port,
+            player: 1,
+            codec: 0,
+            mtu: 1275,
+            distance: 48.0,
+            keep_alive: 1000,
+            groups: true,
+            voice_host: String::new(),
+            allow_recording: false,
+        })
+    }
+
+    #[derive(Default)]
+    struct QueuedSocket {
+        incoming: Mutex<VecDeque<UdpDatagram>>,
+        send_error: Option<UdpSendError>,
+        closed: AtomicBool,
+    }
+
+    impl UdpDatagramSocket for QueuedSocket {
+        fn local_addr(&self) -> String {
+            String::new()
+        }
+
+        fn send_to(&self, _destination: &str, bytes: &[u8]) -> Result<u32, UdpSendError> {
+            match self.send_error {
+                Some(error) => Err(error),
+                None => Ok(bytes.len() as u32),
+            }
+        }
+
+        fn poll(&self) -> Vec<UdpDatagram> {
+            let mut incoming = self.incoming.lock().unwrap();
+            (0..MAX_UDP_POLL)
+                .filter_map(|_| incoming.pop_front())
+                .collect()
+        }
+
+        fn is_closed(&self) -> bool {
+            self.closed.load(Ordering::Relaxed)
+        }
+
+        fn close(&self) {
+            self.closed.store(true, Ordering::Relaxed);
+        }
+    }
 
     #[test]
     fn threshold_and_speech_activation_have_distinct_decisions() {
@@ -568,6 +735,144 @@ mod tests {
     }
 
     #[test]
+    fn encrypted_packets_fit_the_sdk_datagram_limit() {
+        let link = test_link(24454);
+        let packets = [
+            Out::Mic {
+                data: vec![0; crate::proto::MAX_OPUS],
+                sequence: i64::MAX,
+                whispering: true,
+            },
+            Out::Authenticate,
+            Out::ConnectionCheck,
+            Out::KeepAlive,
+            Out::Ping {
+                id: u128::MAX,
+                timestamp: i64::MAX,
+            },
+        ];
+        for packet in packets {
+            let datagram = link.write(&packet);
+            assert!(
+                datagram.len() <= MAX_UDP_DATAGRAM,
+                "{packet:?} produced {} bytes",
+                datagram.len()
+            );
+        }
+    }
+
+    #[test]
+    fn transport_drains_full_polls_and_rejects_other_sources() {
+        let peer: SocketAddr = "127.0.0.1:24454".parse().unwrap();
+        let socket = Arc::new(QueuedSocket::default());
+        socket
+            .incoming
+            .lock()
+            .unwrap()
+            .push_back(UdpDatagram::new("127.0.0.2:24454".into(), vec![99]));
+        for value in 0..=MAX_UDP_POLL {
+            socket
+                .incoming
+                .lock()
+                .unwrap()
+                .push_back(UdpDatagram::new(peer.to_string(), vec![value as u8]));
+        }
+        let transport = Transport::new(socket.clone(), peer);
+
+        let received = transport.poll();
+
+        assert_eq!(received.len(), MAX_UDP_POLL + 1);
+        assert!(received.iter().all(|datagram| datagram.bytes != [99]));
+        assert!(socket.incoming.lock().unwrap().is_empty());
+        assert!(transport.poll().is_empty());
+    }
+
+    #[test]
+    fn transport_surfaces_send_failures() {
+        let peer: SocketAddr = "127.0.0.1:24454".parse().unwrap();
+        let socket = Arc::new(QueuedSocket {
+            send_error: Some(UdpSendError::Failed),
+            ..QueuedSocket::default()
+        });
+        let transport = Transport::new(socket, peer);
+
+        transport.send(&test_link(peer.port()), &Out::KeepAlive);
+
+        assert_eq!(
+            transport.error().as_deref(),
+            Some("voice UDP send failed: Failed")
+        );
+    }
+
+    #[test]
+    fn resolves_numeric_ipv4_and_ipv6_voice_hosts() {
+        assert_eq!(
+            resolve("127.0.0.1", 24454).unwrap(),
+            "127.0.0.1:24454".parse().unwrap()
+        );
+        assert_eq!(
+            resolve("::1", 24454).unwrap(),
+            "[::1]:24454".parse().unwrap()
+        );
+    }
+
+    fn assert_loopback_transport(bind: &str) {
+        let receiver = UdpSocket::bind(bind).unwrap();
+        let sender = UdpSocket::bind(bind).unwrap();
+        let receiver_addr = receiver.local_addr().unwrap();
+        let sender_addr = sender.local_addr().unwrap();
+        let sender_transport = Transport::new(test_socket(sender), receiver_addr);
+        let receiver_transport = Transport::new(test_socket(receiver), sender_addr);
+        let link = test_link(receiver_addr.port());
+
+        let server_datagram = crate::buf::Writer::new()
+            .u8(crate::proto::MAGIC)
+            .byte_array(&link.crypt.encrypt(&[0x8]))
+            .finish();
+        match link.read(&server_datagram) {
+            Ok(Some(In::KeepAlive)) => {}
+            Ok(Some(_)) => panic!("wrote the wrong voice packet"),
+            Ok(None) => panic!("the written voice packet was ignored"),
+            Err(error) => panic!("could not read the written voice packet: {error}"),
+        }
+        sender_transport
+            .socket
+            .send_to(&sender_transport.destination, &server_datagram)
+            .unwrap();
+        assert_eq!(sender_transport.error(), None);
+        let mut received = Vec::new();
+        for _ in 0..200 {
+            received = receiver_transport.poll();
+            if !received.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].bytes, server_datagram);
+        match link.read(&received[0].bytes) {
+            Ok(Some(In::KeepAlive)) => {}
+            Ok(Some(_)) => panic!("received the wrong voice packet"),
+            Ok(None) => panic!("the voice packet was ignored"),
+            Err(error) => panic!("could not read the voice packet: {error}"),
+        }
+    }
+
+    #[test]
+    fn transport_exchanges_ipv4_loopback_datagrams() {
+        assert_loopback_transport("127.0.0.1:0");
+    }
+
+    #[test]
+    fn transport_exchanges_ipv6_loopback_datagrams_when_available() {
+        if UdpSocket::bind("[::1]:0").is_err() {
+            return;
+        }
+        assert_loopback_transport("[::1]:0");
+    }
+
+    #[test]
     fn microphone_waits_for_a_full_frame_without_stopping() {
         use crate::buf::PacketReader;
 
@@ -588,21 +893,8 @@ mod tests {
 
         let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
         let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
-        sender.connect(receiver.local_addr().unwrap()).unwrap();
-        let link = Link::new(Secret {
-            compat: crate::proto::COMPAT_26,
-            key: [7; 16],
-            connection_id: None,
-            port: receiver.local_addr().unwrap().port(),
-            player: 1,
-            codec: 0,
-            mtu: 1275,
-            distance: 48.0,
-            keep_alive: 1000,
-            groups: true,
-            voice_host: String::new(),
-            allow_recording: false,
-        });
+        let transport = Transport::new(test_socket(sender), receiver.local_addr().unwrap());
+        let link = test_link(receiver.local_addr().unwrap().port());
         let shared = Shared::default();
         shared.controls.lock().unwrap().ptt = true;
         let mic = MicQueue::default();
@@ -610,7 +902,7 @@ mod tests {
         let connected = AtomicBool::new(true);
         let (prime, partial, full) = std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
-                mic_loop(&sender, &link, &shared, &mic, &stop, &connected);
+                mic_loop(&transport, &link, &shared, &mic, &stop, &connected);
             });
             mic.push(&[0.25; FRAME]);
             let prime = receive(&receiver, &link, Duration::from_secs(2));

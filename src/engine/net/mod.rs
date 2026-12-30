@@ -8,6 +8,7 @@ use crate::audio::MicQueue;
 use crate::engine::recording::Recording;
 use crate::mix::{Listener, Mixer};
 use crate::proto::Secret;
+use mod_api::UdpSocketRef;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 
 /// Where a server address leads (its SRV record): the game's own resolver.
 pub type Redirect = fn(&str, u16) -> (String, u16);
+pub type UdpSocketFactory<'a> = &'a dyn Fn() -> Result<UdpSocketRef, String>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -211,6 +213,7 @@ impl Conn {
         secret: Secret,
         server: (String, u16),
         redirect: Redirect,
+        socket: UdpSocketRef,
         shared: Arc<Shared>,
         mixer: Arc<Mutex<Mixer>>,
         mic: Arc<MicQueue>,
@@ -221,8 +224,17 @@ impl Conn {
         std::thread::Builder::new()
             .name("voice_chat-net".into())
             .spawn(move || {
-                let result =
-                    worker::run(secret, server, redirect, &worker, &mixer, mic, generation);
+                let task = worker::Worker {
+                    secret,
+                    server,
+                    redirect,
+                    socket,
+                    shared: worker.clone(),
+                    mixer: mixer.clone(),
+                    mic,
+                    generation,
+                };
+                let result = worker::run(task);
                 if worker.connection.load(Ordering::Relaxed) == generation {
                     mixer.lock().unwrap().clear();
                     worker.transmitting.store(false, Ordering::Relaxed);

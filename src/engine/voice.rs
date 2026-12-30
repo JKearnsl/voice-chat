@@ -3,7 +3,7 @@ use super::{Key, Settings, World, ui};
 use crate::audio::{AudioIo, Devices, MicQueue, testing};
 use crate::i18n::{self, fmt, strings};
 use crate::mix::Mixer;
-use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status};
+use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status, UdpSocketFactory};
 use crate::proto::{self, Group, PlayerState, Secret};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
@@ -367,7 +367,7 @@ impl Voice {
         self.mixer.lock().unwrap().clear();
     }
 
-    fn on_secret(&mut self, data: &[u8]) {
+    fn on_secret(&mut self, data: &[u8], open_udp_socket: UdpSocketFactory<'_>) {
         let Ok(secret) = Secret::parse(data) else {
             self.chat.push(ChatNotice::plain(
                 "Voice chat: the server sent a secret this version can't read",
@@ -396,16 +396,20 @@ impl Voice {
             None => (session.address.clone(), 25565),
         };
         session.secret = Some(secret.clone());
-        session.conn = match Conn::start(
-            secret,
-            server,
-            redirect,
-            self.shared.clone(),
-            self.mixer.clone(),
-            self.mic.clone(),
-        ) {
+        session.conn = match open_udp_socket().and_then(|socket| {
+            Conn::start(
+                secret,
+                server,
+                redirect,
+                socket,
+                self.shared.clone(),
+                self.mixer.clone(),
+                self.mic.clone(),
+            )
+        }) {
             Ok(conn) => Some(conn),
             Err(e) => {
+                *self.shared.status.lock().unwrap() = Status::Failed(e.clone());
                 self.chat
                     .push(ChatNotice::plain(format!("Voice chat can't start: {e}")));
                 None
@@ -417,9 +421,9 @@ impl Voice {
         self.send_state();
     }
 
-    fn on_payload(&mut self, channel: &str, data: &[u8]) {
+    fn on_payload(&mut self, channel: &str, data: &[u8], open_udp_socket: UdpSocketFactory<'_>) {
         if channel == "voicechat:secret" {
-            self.on_secret(data);
+            self.on_secret(data, open_udp_socket);
             return;
         }
         let Some(session) = self.session.as_mut() else {
@@ -579,11 +583,12 @@ pub struct Tick {
 }
 
 /// A custom payload from the server: true when it was the voice chat's.
-pub fn payload(channel: &str, data: &[u8]) -> bool {
+/// The socket factory is invoked only when a secret starts a voice connection.
+pub fn payload(channel: &str, data: &[u8], open_udp_socket: UdpSocketFactory<'_>) -> bool {
     if !channel.starts_with("voicechat:") {
         return false;
     }
-    voice().on_payload(channel, data);
+    voice().on_payload(channel, data, open_udp_socket);
     true
 }
 

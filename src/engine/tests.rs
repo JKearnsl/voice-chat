@@ -17,6 +17,12 @@ fn world(address: &str) -> World<'_> {
     }
 }
 
+fn payload(channel: &str, data: &[u8]) -> bool {
+    super::payload(channel, data, &|| {
+        Err("no UDP socket in this test".to_owned())
+    })
+}
+
 /// The tests share the one voice chat.
 static SERIAL: Mutex<()> = Mutex::new(());
 
@@ -94,6 +100,38 @@ fn asks_for_the_secret_with_both_versions() {
     let t = tick(None, &none);
     assert!(t.payloads.is_empty());
     assert!(voice().session.is_none());
+}
+
+#[test]
+fn udp_socket_refusal_reaches_the_connection_status() {
+    use buf::Writer;
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let none = |_: &str| None;
+    tick(None, &none);
+    tick(Some(world("udp-refused.example.net")), &none);
+    let mut secret = Writer::new();
+    secret.raw(&[1; 16]).i32(24454).uuid(0xC).u8(0).i32(1275);
+    secret
+        .raw(&48f64.to_be_bytes())
+        .i32(1000)
+        .bool(true)
+        .utf("127.0.0.1")
+        .bool(false);
+
+    assert!(payload("voicechat:secret", &secret.finish()));
+
+    let status = voice().shared.status.lock().unwrap().clone();
+    assert!(matches!(
+        status,
+        Status::Failed(message) if message.contains("no UDP socket in this test")
+    ));
+    assert!(
+        voice()
+            .chat
+            .iter()
+            .any(|notice| notice.before.contains("no UDP socket in this test"))
+    );
+    tick(None, &none);
 }
 
 #[test]
