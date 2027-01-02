@@ -61,6 +61,14 @@ impl NativeWidgets {
             .and_then(|index| self.keys.get(index))
     }
 
+    fn button_at(&self, at: [f32; 2]) -> Option<WidgetId> {
+        self.ids.iter().copied().find(|id| {
+            self.group
+                .button(*id)
+                .is_some_and(|button| button.active && super::widgets::inside(button.rect, at))
+        })
+    }
+
     fn focused_action(&self) -> Option<&Action> {
         self.group.focused().and_then(|id| self.action(id))
     }
@@ -265,6 +273,12 @@ impl Menu {
         button: i32,
         modifiers: u32,
     ) -> NativeInput {
+        if button == 0
+            && let Some(id) = self.native.button_at(at)
+        {
+            self.native.group.set_focus(host, Some(id));
+            return self.native_outcome(Outcome::Pressed(id));
+        }
         let outcome = self.native.group.mouse_pressed(host, at, button, modifiers);
         self.native_outcome(outcome)
     }
@@ -288,6 +302,17 @@ impl Menu {
         key: &str,
         modifiers: u32,
     ) -> NativeInput {
+        if matches!(
+            key,
+            "key.keyboard.enter" | "key.keyboard.keypad.enter" | "key.keyboard.space"
+        ) && let Some(id) = self.native.group.focused().filter(|id| {
+            self.native
+                .group
+                .button(*id)
+                .is_some_and(|button| button.active)
+        }) {
+            return self.native_outcome(Outcome::Pressed(id));
+        }
         let outcome = self.native.group.key_pressed(host, key, modifiers);
         self.native_outcome(outcome)
     }

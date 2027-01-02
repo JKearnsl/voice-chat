@@ -532,6 +532,7 @@ pub fn menu_click_native(
     let mut v = voice();
     let input = v.menu.native_mouse_pressed(host, at, button, modifiers);
     if let Some(action) = input.action {
+        v.ui_click = true;
         v.menu_action(action);
     }
     if !input.handled {
@@ -599,6 +600,7 @@ pub fn menu_key_native(host: &dyn mod_api::ClientHost, key: &str, modifiers: u32
     }
     let input = v.menu.native_key(host, key, modifiers);
     if let Some(action) = input.action {
+        v.ui_click = true;
         v.menu_action(action);
     }
     if !input.handled

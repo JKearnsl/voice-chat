@@ -10,6 +10,10 @@ use mod_api::{
 #[derive(Default)]
 pub struct VoiceChat;
 
+fn ui_click_sound() -> mod_api::SoundPlay {
+    mod_api::SoundPlay::ui("minecraft:ui.button.click").with_volume(0.25)
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for VoiceChat {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
@@ -101,7 +105,7 @@ impl Hooks for VoiceChat {
         }
         vc::menu_sync(host.mod_screen() == Some(vc::ID));
         if vc::take_ui_click() {
-            host.play_local_sound(&mod_api::SoundPlay::ui("minecraft:ui.button.click"), 0);
+            host.play_local_sound(&ui_click_sound(), 0);
         }
         let listener = local_listener(host);
         let address = server.address.unwrap_or_else(|| "local".to_owned());
@@ -544,5 +548,15 @@ pub(crate) fn localize_server_chat(text: &mut mod_api::text::Text) {
     }) = &mut text.style.hover
     {
         localize_server_chat(name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn menu_clicks_use_the_vanilla_volume_and_ui_category() {
+        let sound = super::ui_click_sound();
+        assert_eq!(sound.volume, 0.25);
+        assert_eq!(sound.source, mod_api::SoundSource::Ui);
     }
 }

@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 struct FakeHost {
     now: Cell<u64>,
     clipboard: RefCell<String>,
+    sounds: RefCell<Vec<SoundPlay>>,
 }
 
 impl mod_api::Host for FakeHost {}
@@ -35,7 +36,8 @@ impl ClientInputClientHost for FakeHost {
 }
 
 impl EffectsClientHost for FakeHost {
-    fn play_local_sound(&self, _: &SoundPlay, _: u32) -> Option<SoundRef> {
+    fn play_local_sound(&self, sound: &SoundPlay, _: u32) -> Option<SoundRef> {
+        self.sounds.borrow_mut().push(sound.clone());
         None
     }
 }
@@ -1186,7 +1188,7 @@ fn native_fields_edit_select_use_the_clipboard_and_mask_only_password_display() 
 }
 
 #[test]
-fn native_buttons_support_tab_and_enter_without_losing_focus_on_redraw() {
+fn native_buttons_keep_focus_and_leave_click_sound_to_the_menu() {
     crate::i18n::set_language("en_us");
     let host = FakeHost::default();
     let mut m = Menu::default();
@@ -1200,6 +1202,25 @@ fn native_buttons_support_tab_and_enter_without_losing_focus_on_redraw() {
         m.native_key(&host, "key.keyboard.enter", 0).action,
         Some(Action::Open(MenuScreen::Advanced))
     );
+    assert!(host.sounds.borrow().is_empty());
+
+    let advanced = m
+        .mounted
+        .iter()
+        .find(|mounted| mounted.action == Action::Open(MenuScreen::Advanced))
+        .unwrap()
+        .rect;
+    let click = m.native_mouse_pressed(
+        &host,
+        [
+            advanced[0] + advanced[2] / 2.0,
+            advanced[1] + advanced[3] / 2.0,
+        ],
+        0,
+        0,
+    );
+    assert_eq!(click.action, Some(Action::Open(MenuScreen::Advanced)));
+    assert!(host.sounds.borrow().is_empty());
 }
 
 #[test]
