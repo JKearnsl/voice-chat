@@ -21,6 +21,7 @@
 - Speaking indicators, player heads, and group icons in the HUD.
 - Optional shortcuts for settings, groups, player volumes, and HUD visibility in Horizon's controls.
 - Adjustable output buffering, packet reordering, and normal, reduced, or disabled spatial audio.
+- Remote voice plays through Horizon's mixer on the default output. Explicit output devices, source volumes above 200%, sources beyond Horizon's 32-stream limit, and playback failures use the CPAL output.
 - Interface localization in English, Russian, Ukrainian, German, Spanish, French, Brazilian Portuguese, Simplified Chinese, Polish, and Italian.
 
 ## Interface

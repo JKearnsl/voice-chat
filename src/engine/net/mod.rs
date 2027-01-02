@@ -6,7 +6,8 @@ mod worker;
 
 use crate::audio::MicQueue;
 use crate::engine::recording::Recording;
-use crate::mix::{Listener, Mixer};
+use crate::mix::Listener;
+use crate::playback::Playback;
 use crate::proto::Secret;
 use mod_api::UdpSocketRef;
 use std::collections::HashMap;
@@ -215,7 +216,7 @@ impl Conn {
         redirect: Redirect,
         socket: UdpSocketRef,
         shared: Arc<Shared>,
-        mixer: Arc<Mutex<Mixer>>,
+        playback: Arc<dyn Playback>,
         mic: Arc<MicQueue>,
     ) -> Result<Self, String> {
         let generation = shared.connection.fetch_add(1, Ordering::Relaxed) + 1;
@@ -230,13 +231,13 @@ impl Conn {
                     redirect,
                     socket,
                     shared: worker.clone(),
-                    mixer: mixer.clone(),
+                    playback: playback.clone(),
                     mic,
                     generation,
                 };
                 let result = worker::run(task);
                 if worker.connection.load(Ordering::Relaxed) == generation {
-                    mixer.lock().unwrap().clear();
+                    playback.clear();
                     worker.transmitting.store(false, Ordering::Relaxed);
                     worker.set_status(match result {
                         Ok(()) => Status::Idle,
