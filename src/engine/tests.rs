@@ -39,7 +39,7 @@ static AUDIO_PROBE: AudioProbe = AudioProbe {
 struct ProbeStream;
 
 impl AudioStream for ProbeStream {
-    fn restart(&self, _input: Option<String>, _output: Option<String>) -> Result<(), String> {
+    fn restart(&self, _input: Option<String>) -> Result<(), String> {
         Ok(())
     }
 }
@@ -53,23 +53,20 @@ impl Drop for ProbeStream {
 impl AudioBackend for AudioProbe {
     fn start(
         &self,
-        _mixer: Arc<Mutex<crate::mix::Mixer>>,
         _mic: Arc<crate::audio::MicQueue>,
         devices: Arc<Mutex<Devices>>,
         _input: Option<String>,
-        _output: Option<String>,
     ) -> Result<Box<dyn AudioStream>, String> {
         self.starts.fetch_add(1, Ordering::Relaxed);
         self.live.fetch_add(1, Ordering::Relaxed);
         *devices.lock().unwrap() = Devices {
             input: Ok("test microphone".into()),
-            output: Ok("test speakers".into()),
         };
         Ok(Box::new(ProbeStream))
     }
 
-    fn list_devices(&self) -> (Vec<String>, Vec<String>) {
-        Default::default()
+    fn list_devices(&self) -> Vec<String> {
+        Vec::new()
     }
 }
 
@@ -592,9 +589,8 @@ fn settings_round_trip_and_cycle() {
     s.click(8);
     s.click(9);
     s.click(10);
-    // Device choices survive the round trip (None stores as "").
+    // The input device survives the round trip (None stores as "").
     s.input_device = Some("USB Mic".into());
-    s.output_device = Some("HDMI Out".into());
     s.player_volumes.insert(0xAB, 70);
     s.category_volumes.insert("music".into(), 60);
     s.output_buffer = 5;
@@ -623,10 +619,10 @@ fn settings_round_trip_and_cycle() {
     );
     // A None device loads back from its empty string.
     let mut bare = s.clone();
-    bare.output_device = None;
+    bare.input_device = None;
     let stored: HashMap<_, _> = bare.stored().into_iter().collect();
     let back = Settings::load(&|k| stored.get(k).cloned());
-    assert_eq!(back.output_device, None);
+    assert_eq!(back.input_device, None);
     assert_eq!(key_label("key.keyboard.caps.lock"), "Caps Lock");
     assert_eq!(
         compat_key("Play.Example.net:25565"),
@@ -731,6 +727,26 @@ fn category_messages_update_the_list_and_disconnect_clears_categories() {
     );
 
     payload(
+        "voicechat:add_category",
+        &buf::Writer::new()
+            .utf("child")
+            .utf("Child")
+            .bool(false)
+            .bool(false)
+            .bool(false)
+            .bool(false)
+            .bool(true)
+            .utf("music")
+            .finish(),
+    );
+    assert!(
+        voice()
+            .volume_sources()
+            .iter()
+            .any(|row| row.category.as_deref() == Some("child") && row.volume == 65)
+    );
+
+    payload(
         "voicechat:remove_category",
         &buf::Writer::new().utf("music").finish(),
     );
@@ -769,6 +785,7 @@ fn player_volumes_apply_to_any_audio_source_and_persist() {
     use_sound_card(false);
     {
         let mut v = voice();
+        v.settings.volume = 125;
         v.settings.player_volumes.clear();
         v.menu_action(ui::Action::PlayerVolume(0xAB, 90));
     }
@@ -803,6 +820,13 @@ fn player_volumes_apply_to_any_audio_source_and_persist() {
     {
         let mut v = voice();
         v.settings.player_volumes.clear();
+        v.apply_controls();
+        assert!(
+            v.volume_sources()
+                .iter()
+                .any(|row| row.uuid == 0xAB && row.volume == 125)
+        );
+        v.settings.volume = 100;
         v.apply_controls();
         v.shared.sources.lock().unwrap().clear();
     }
@@ -971,18 +995,12 @@ fn pick_device_and_meter_click_update_settings_offline() {
         let mut v = voice();
         v.settings.input_device = None;
         v.menu_action(ui::Action::PickDevice {
-            input: true,
             name: Some("USB Mic".into()),
-        });
-        v.menu_action(ui::Action::PickDevice {
-            input: false,
-            name: None,
         });
         // The meter spans -80..0 dB, quietest at the left.
         v.menu_action(ui::Action::ThresholdAt(0.5));
     }
     assert_eq!(voice().settings.input_device, Some("USB Mic".into()));
-    assert_eq!(voice().settings.output_device, None);
     assert_eq!(voice().settings.threshold, -40);
     voice().menu.end_drag();
     use_sound_card(true);
@@ -1030,7 +1048,6 @@ fn audio_tests_stop_on_navigation_close_and_device_changes() {
         v.apply_controls();
         *v.devices.lock().unwrap() = Devices {
             input: Ok("test microphone".into()),
-            output: Ok("test speakers".into()),
         };
         v.menu.open(None);
         v.menu.screen = ui::MenuScreen::Settings;
@@ -1050,7 +1067,6 @@ fn audio_tests_stop_on_navigation_close_and_device_changes() {
 
     voice().menu_action(ui::Action::ToggleMicTest);
     voice().menu_action(ui::Action::PickDevice {
-        input: true,
         name: Some("Other microphone".into()),
     });
     assert!(voice().mic_test.is_none());

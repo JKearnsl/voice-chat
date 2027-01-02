@@ -129,7 +129,7 @@ pub struct Strings {
     pub speakers: &'static str,
     pub speech: &'static str,
     pub speech_probability: &'static str,
-    pub spk_error: &'static str,
+    pub horizon_default: &'static str,
     pub start: &'static str,
     pub status_on_screen: &'static str,
     pub stop: &'static str,

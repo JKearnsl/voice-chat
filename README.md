@@ -14,14 +14,14 @@
 - Simple Voice Chat 2.6.x and 2.7.x protocol support.
 - Proximity audio with distance attenuation and stereo positioning.
 - Push-to-talk, dB or speech-based voice activation, optional RNNoise noise suppression, and automatic microphone gain.
-- Microphone loopback and speaker tests with the selected devices and processing settings.
+- Microphone loopback with processing settings and a speaker test through Horizon's output.
 - Server-permitted WAV recording with separate microphone and remote-source tracks.
 - Password-protected groups, group types, a member roster, and player invitations.
-- Per-player and per-source volume controls, including compatible modded audio sources and Simple Voice Chat volume categories.
+- A global default voice volume with per-player and per-category overrides, including compatible modded audio sources and Simple Voice Chat volume categories.
 - Speaking indicators, player heads, and group icons in the HUD.
 - Optional shortcuts for settings, groups, player volumes, and HUD visibility in Horizon's controls.
 - Adjustable output buffering, packet reordering, and normal, reduced, or disabled spatial audio.
-- Remote voice plays through Horizon's mixer on the default output. Explicit output devices, source volumes above 200%, sources beyond Horizon's 32-stream limit, and playback failures use the CPAL output.
+- Remote voice and audio tests play through Horizon audio streams and follow Horizon's output settings.
 - Interface localization in English, Russian, Ukrainian, German, Spanish, French, Brazilian Portuguese, Simplified Chinese, Polish, and Italian.
 
 ## Interface
@@ -33,7 +33,7 @@ Press **V** to open the voice controls
 <details>
 <summary><strong>Settings, groups, and volume controls</strong></summary>
 
-**Settings** – select audio devices, adjust voice levels and the activation threshold, and review hotkeys.
+**Settings** – select a microphone, adjust voice levels and the activation threshold, test Horizon's output, and review hotkeys.
 
 ![Audio settings and activation meter](docs/screenshots/settings.png)
 
@@ -41,11 +41,15 @@ Press **V** to open the voice controls
 
 ![Current and available voice groups](docs/screenshots/groups.png)
 
+**Group invites** – search for players and invite them to your current group.
+
+![Player search and group invitations](docs/screenshots/group-invites.png)
+
 **Create group** – set a name, an optional password, and how the group interacts with nearby players.
 
 ![Group creation form](docs/screenshots/create-group.png)
 
-**Player volumes** – search players and audio sources, then adjust each source with a slider.
+**Player volumes** – identify players by their heads, search players and audio sources, then adjust each source with a slider.
 
 ![Per-player and audio-source volume sliders](docs/screenshots/player-volumes.png)
 
@@ -72,7 +76,7 @@ While voice chat is enabled, the microphone remains open for the live level mete
 
 Voice traffic uses client-server UDP only, with no peer-to-peer connections. The Simple Voice Chat server selects the voice host and port; an empty voice host falls back to the game server's address.
 
-The local `voice_chat-client.toml` stores audio and interface preferences, selected device names, per-player and category volume overrides, and the negotiated protocol version for each server address. It does not store audio, group passwords, or voice encryption secrets.
+The local `voice_chat-client.toml` stores audio and interface preferences, the selected microphone name, per-player and category volume overrides, and the negotiated protocol version for each server address. It does not store audio, group passwords, or voice encryption secrets.
 
 ## Compatibility
 
@@ -100,6 +104,14 @@ cargo horizon-mod build
 ```
 
 The resulting package is written to `target/horizon-mod/voice_chat.hmod`.
+
+To regenerate the interface screenshots from the menu's real draw commands:
+
+```sh
+python3 scripts/render_screenshots.py
+```
+
+The script uses the prepared Minecraft assets and caches downloaded player faces in `target/readme-screenshots`. After the first run, `--offline` reuses that cache; `--only settings` renders one screen.
 
 To check the package against the current Nightly without moving the pin:
 

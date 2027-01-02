@@ -2,7 +2,6 @@ use super::session::Session;
 use super::{Key, Settings, World, ui};
 use crate::audio::{AudioIo, Devices, MicQueue, testing};
 use crate::i18n::{self, fmt, strings};
-use crate::mix::Mixer;
 use crate::net::{Conn, IDLE_LEVEL_DB, Redirect, Shared, Status, UdpSocketFactory};
 use crate::playback::{Playback, PlaybackRouter};
 use crate::proto::{self, Group, PlayerState, Secret};
@@ -47,7 +46,6 @@ pub(super) struct Voice {
     pub(super) store: Vec<(String, String)>,
     pub(super) chat: Vec<ChatNotice>,
     pub(super) shared: Arc<Shared>,
-    pub(super) mixer: Arc<Mutex<Mixer>>,
     pub(super) playback: Arc<PlaybackRouter>,
     pub(super) mic: Arc<MicQueue>,
     pub(super) devices: Arc<Mutex<Devices>>,
@@ -55,7 +53,7 @@ pub(super) struct Voice {
     pub(super) menu: ui::Menu,
     pub(super) ui_click: bool,
     /// Device names for the settings screen, refreshed while it is open.
-    pub(super) device_list: Option<(Vec<String>, Vec<String>)>,
+    pub(super) device_list: Option<Vec<String>>,
     pub(super) devices_scanned: Option<Instant>,
     pub(super) volume_order: Option<Vec<ui::VolumeKey>>,
     pub(super) mic_test: Option<testing::MicTest>,
@@ -64,8 +62,6 @@ pub(super) struct Voice {
 
 pub(super) fn voice() -> MutexGuard<'static, Voice> {
     static VOICE: LazyLock<Mutex<Voice>> = LazyLock::new(|| {
-        let mixer = Arc::new(Mutex::new(Mixer::default()));
-        let playback = Arc::new(PlaybackRouter::new(mixer.clone()));
         Mutex::new(Voice {
             settings: Settings::default(),
             loaded: false,
@@ -75,8 +71,7 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
             store: Vec::new(),
             chat: Vec::new(),
             shared: Arc::default(),
-            mixer,
-            playback,
+            playback: Arc::new(PlaybackRouter::new()),
             mic: Arc::default(),
             devices: Arc::new(Mutex::new(Devices::default())),
             redirect: None,
@@ -94,18 +89,13 @@ pub(super) fn voice() -> MutexGuard<'static, Voice> {
 
 static SOUND_CARD: AtomicBool = AtomicBool::new(true);
 
-/// For tools and tests: leave the sound card alone, and feed [`mic_queue`]
-/// and read [`mixer`] instead.
+/// For tools and tests: leave the sound card alone and feed [`mic_queue`].
 pub fn use_sound_card(on: bool) {
     SOUND_CARD.store(on, Ordering::Relaxed);
 }
 
 pub fn mic_queue() -> Arc<MicQueue> {
     voice().mic.clone()
-}
-
-pub fn mixer() -> Arc<Mutex<Mixer>> {
-    voice().mixer.clone()
 }
 
 /// The settings key a server's remembered version is kept under.
@@ -151,11 +141,6 @@ impl Voice {
             .map(|(id, volume)| (id.clone(), *volume as f32 / 100.0))
             .collect();
         drop(c);
-        self.mixer
-            .lock()
-            .unwrap()
-            .set_prebuffer(s.output_buffer as usize);
-        self.playback.set_output_device(s.output_device.clone());
     }
 
     pub(super) fn save(&mut self) {
@@ -234,7 +219,7 @@ impl Voice {
     pub(super) fn stop_audio_tests(&mut self) {
         self.mic_test = None;
         self.speaker_test = None;
-        self.mixer.lock().unwrap().stop(testing::SPEAKER_CHANNEL);
+        self.playback.stop(testing::SPEAKER_CHANNEL);
     }
 
     pub(super) fn toggle_mic_test(&mut self) {
@@ -253,7 +238,8 @@ impl Voice {
             self.menu.say(fmt(strings().mic_error, &[&error]), true);
             return;
         }
-        match testing::MicTest::start(self.shared.clone(), self.mic.clone(), self.mixer.clone()) {
+        match testing::MicTest::start(self.shared.clone(), self.mic.clone(), self.playback.clone())
+        {
             Ok(test) => self.mic_test = Some(test),
             Err(error) => self.menu.say(fmt(strings().mic_error, &[&error]), true),
         }
@@ -261,30 +247,21 @@ impl Voice {
 
     pub(super) fn toggle_speaker_test(&mut self) {
         if self.speaker_test.take().is_some() {
-            self.mixer.lock().unwrap().stop(testing::SPEAKER_CHANNEL);
+            self.playback.stop(testing::SPEAKER_CHANNEL);
             return;
         }
         if self.settings.disabled {
             self.menu.say(strings().voice_chat_off.to_owned(), true);
             return;
         }
-        if self.session.as_ref().is_some_and(|s| s.audio.is_none()) {
-            self.restart_audio();
-        }
-        if let Err(error) = self.devices.lock().unwrap().output.clone() {
-            self.menu.say(fmt(strings().spk_error, &[&error]), true);
-            return;
-        }
-        let mut mixer = self.mixer.lock().unwrap();
         for frame in testing::speaker_frames() {
-            mixer.push(testing::SPEAKER_CHANNEL, frame);
+            self.playback.push(testing::SPEAKER_CHANNEL, frame);
         }
-        mixer.end(testing::SPEAKER_CHANNEL);
-        drop(mixer);
+        self.playback.end(testing::SPEAKER_CHANNEL);
         self.speaker_test = Some(Instant::now());
     }
 
-    /// Closes audio while voice chat is disabled, or applies the selected devices.
+    /// Closes audio while voice chat is disabled, or applies the selected microphone.
     pub(super) fn restart_audio(&mut self) {
         self.stop_audio_tests();
         self.device_list = None;
@@ -300,7 +277,7 @@ impl Voice {
                 .store(IDLE_LEVEL_DB.to_bits(), Ordering::Relaxed);
             self.shared.mic_speech.store(0, Ordering::Relaxed);
             *self.devices.lock().unwrap() = Devices::default();
-            self.mixer.lock().unwrap().clear();
+            self.playback.clear();
             return;
         }
         if !SOUND_CARD.load(Ordering::Relaxed) {
@@ -310,25 +287,15 @@ impl Voice {
             return;
         };
         let input = self.settings.input_device.clone();
-        let output = self.settings.output_device.clone();
         if let Some(audio) = &session.audio
-            && audio.restart(input.clone(), output.clone()).is_ok()
+            && audio.restart(input.clone()).is_ok()
         {
             return;
         }
-        session.audio = match AudioIo::start(
-            self.mixer.clone(),
-            self.mic.clone(),
-            self.devices.clone(),
-            input,
-            output,
-        ) {
+        session.audio = match AudioIo::start(self.mic.clone(), self.devices.clone(), input) {
             Ok(audio) => Some(audio),
             Err(e) => {
-                *self.devices.lock().unwrap() = Devices {
-                    input: Err(e.clone()),
-                    output: Err(e.clone()),
-                };
+                *self.devices.lock().unwrap() = Devices { input: Err(e) };
                 None
             }
         };
@@ -371,7 +338,6 @@ impl Voice {
         *self.shared.status.lock().unwrap() = Status::Idle;
         *self.shared.mic_error.lock().unwrap() = None;
         self.playback.clear();
-        self.mixer.lock().unwrap().clear();
     }
 
     fn on_secret(&mut self, data: &[u8], open_udp_socket: UdpSocketFactory<'_>) {
@@ -648,20 +614,10 @@ pub fn load(get: &dyn Fn(&str) -> Option<String>) {
 /// Reloads settings changed outside the mod and applies device and connection changes.
 pub fn reload(get: &dyn Fn(&str) -> Option<String>) {
     let mut v = voice();
-    let audio = (
-        v.settings.disabled,
-        v.settings.input_device.clone(),
-        v.settings.output_device.clone(),
-    );
+    let audio = (v.settings.disabled, v.settings.input_device.clone());
     v.settings = Settings::load(get);
     v.apply_controls();
-    if audio
-        != (
-            v.settings.disabled,
-            v.settings.input_device.clone(),
-            v.settings.output_device.clone(),
-        )
-    {
+    if audio != (v.settings.disabled, v.settings.input_device.clone()) {
         v.restart_audio();
     }
     v.send_state();

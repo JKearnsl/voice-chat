@@ -52,15 +52,10 @@ impl Menu {
             None,
         );
         let output_y = y + if compact { 27.0 } else { 38.0 };
-        let output = s
-            .output_device
-            .clone()
-            .unwrap_or_else(|| strings().default_device.to_owned());
-        out.device_picker(
+        out.disabled_device_picker(
             [ix, output_y, picker_w, device_row],
             strings().speakers,
-            &output,
-            Action::OpenCombo(ComboKind::OutputDevice),
+            strings().horizon_default,
         );
         out.button(
             [ix + iw - 54.0, output_y, 54.0, device_row],
@@ -265,21 +260,11 @@ impl Menu {
             return;
         };
         match combo.kind {
-            ComboKind::InputDevice | ComboKind::OutputDevice => {
-                let input = combo.kind == ComboKind::InputDevice;
-                let devices = if input {
-                    &view.devices.0
-                } else {
-                    &view.devices.1
-                };
+            ComboKind::InputDevice => {
+                let devices = &view.devices;
                 let mut entries = vec![strings().default_device.to_owned()];
                 entries.extend(devices.iter().cloned());
-                let current = if input {
-                    view.settings.input_device.as_deref()
-                } else {
-                    view.settings.output_device.as_deref()
-                };
-                let current = match current {
+                let current = match view.settings.input_device.as_deref() {
                     None => Some(0),
                     Some(name) => devices
                         .iter()
@@ -293,7 +278,6 @@ impl Menu {
                     current,
                     combo.scroll,
                     |index| Action::PickDevice {
-                        input,
                         name: (index > 0).then(|| names[index - 1].clone()),
                     },
                     Action::ScrollCombo,

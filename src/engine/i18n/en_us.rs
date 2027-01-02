@@ -116,7 +116,7 @@ pub(super) static STRINGS: Strings = Strings {
     speakers: "Speakers",
     speech: "Speech",
     speech_probability: "Speech probability",
-    spk_error: "Speakers: {}",
+    horizon_default: "Same as Horizon",
     start: "Start",
     stop: "Stop",
     status_on_screen: "Status on screen",

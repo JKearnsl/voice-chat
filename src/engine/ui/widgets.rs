@@ -415,6 +415,18 @@ impl Out<'_> {
         self.widgets.push(Widget { rect, action });
     }
 
+    fn disabled_combobox(&mut self, rect: [f32; 4], value: &str) {
+        let [x, y, w, h] = rect;
+        self.fill(rect, BTN_OUT);
+        self.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], 0xFF6F_6F6F);
+        self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], BTN_FACE);
+        self.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], BTN_BOT);
+        let ink = 0xFFC6_C6C6;
+        let label = self.fit(value, w - 16.0);
+        self.text_sh(&label, [x + 3.0, y + (h - 8.0) / 2.0], ink);
+        self.text_sh("\u{25BC}", [x + w - 10.0, y + (h - 8.0) / 2.0], ink);
+    }
+
     /// `label  [current value ▾]` with the label fitted into its column.
     pub(super) fn combobox_row(
         &mut self,
@@ -433,6 +445,13 @@ impl Out<'_> {
     /// `label  [current device ▾]` – the face opens the device list below it.
     pub(super) fn device_picker(&mut self, rect: [f32; 4], label: &str, name: &str, open: Action) {
         self.combobox_row(rect, 88.0, label, name, open);
+    }
+
+    pub(super) fn disabled_device_picker(&mut self, rect: [f32; 4], label: &str, name: &str) {
+        let [x, y, w, h] = rect;
+        let label = self.fit(label, 84.0);
+        self.text(&label, [x, y + (h - 8.0) / 2.0], INK_FAINT);
+        self.disabled_combobox([x + 88.0, y, w - 88.0, h], name);
     }
 
     /// The open combobox list under its face. `current` and `pick` use the

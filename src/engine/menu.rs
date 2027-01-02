@@ -96,7 +96,7 @@ impl Voice {
                     .player_volumes
                     .get(&uuid)
                     .copied()
-                    .unwrap_or(100),
+                    .unwrap_or(self.settings.volume),
                 speaking: talking
                     .get(&uuid)
                     .is_some_and(|(at, _)| now - *at < Duration::from_millis(300)),
@@ -156,7 +156,15 @@ impl Voice {
                             .category_volumes
                             .get(&category.id)
                             .copied()
-                            .unwrap_or(100),
+                            .unwrap_or_else(|| {
+                                category
+                                    .parent
+                                    .as_ref()
+                                    .and_then(|parent| {
+                                        self.settings.category_volumes.get(parent).copied()
+                                    })
+                                    .unwrap_or(self.settings.volume)
+                            }),
                         speaking: false,
                         activity: 0,
                         distance: None,
@@ -338,12 +346,8 @@ impl Voice {
                 self.settings.activation = activation;
                 self.save();
             }
-            A::PickDevice { input, name } => {
-                if input {
-                    self.settings.input_device = name;
-                } else {
-                    self.settings.output_device = name;
-                }
+            A::PickDevice { name } => {
+                self.settings.input_device = name;
                 self.save();
                 self.restart_audio();
             }

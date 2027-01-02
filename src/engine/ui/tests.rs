@@ -124,7 +124,7 @@ fn view() -> View {
             ("voice_chat.hk_volumes".into(), "F8".into()),
             ("voice_chat.hk_hud".into(), "F9".into()),
         ],
-        devices: (vec!["USB Mic".into()], vec!["HDMI Out".into()]),
+        devices: vec!["USB Mic".into()],
         volume_sources: vec![
             VolumeRow {
                 uuid: 10,
@@ -225,6 +225,7 @@ fn main_menu_and_sub_screens() {
         "Microphone",
         "Speakers",
         "Default",
+        "Same as Horizon",
         "Hotkeys",
         "Push to talk",
         "Caps Lock",
@@ -726,7 +727,6 @@ fn device_dropdown_lists_and_picks() {
     assert!(d.iter().any(|x| x == "USB Mic"), "{d:?}");
     // Picking a device closes the list and hands the choice to the session.
     let pick = Action::PickDevice {
-        input: true,
         name: Some("USB Mic".into()),
     };
     assert_eq!(m.hit(centre(&m, &pick)), Some(pick.clone()));
@@ -844,21 +844,38 @@ fn localises_the_menu() {
     crate::i18n::set_language("en_us");
 }
 
-/// Writes each screen's draw list to JSON in the scratchpad for a visual
-/// preview (`DUMP_MENU=<dir> cargo test dump_menu_json`). Off by default.
+/// Writes screenshot draw lists as JSON when DUMP_MENU is set.
+fn preview_text_width(value: &str) -> f32 {
+    value
+        .chars()
+        .map(|char| match char {
+            ' ' => 4.0,
+            '!' | '\'' | ',' | '.' | ':' | ';' | 'i' | '|' => 2.0,
+            '"' | '(' | ')' | '*' | 'I' | '[' | ']' | 't' | '{' | '}' => 4.0,
+            '`' | 'l' => 3.0,
+            '<' | '>' | 'f' | 'k' => 5.0,
+            '@' | '~' => 7.0,
+            _ => 6.0,
+        })
+        .sum()
+}
+
 #[test]
 fn dump_menu_json() {
     let Ok(dir) = std::env::var("DUMP_MENU") else {
         return;
     };
     crate::i18n::set_language(&std::env::var("DUMP_LANG").unwrap_or_else(|_| "en_us".into()));
-    let measure = |t: &str| t.chars().count() as f32 * 6.0;
+    let measure = preview_text_width;
     let mut v = view();
     v.status = ("Connected (protocol 2.7)".into(), 0x55FF55);
+    v.can_invite = true;
     v.settings.mic_gain = 125;
     v.settings.input_device = Some("USB Microphone".into());
-    v.settings.output_device = Some("Headphones".into());
     v.hotkeys[2].1 = "Left Alt".into();
+    for (_, key) in &mut v.hotkeys[5..] {
+        *key = "not bound".into();
+    }
     v.groups = vec![
         GroupRow {
             id: 3,
@@ -894,6 +911,20 @@ fn dump_menu_json() {
             ours: false,
         },
     ];
+    v.invite_players = vec![
+        InviteRow {
+            uuid: 10,
+            name: "Alice".into(),
+        },
+        InviteRow {
+            uuid: 11,
+            name: "Bob".into(),
+        },
+        InviteRow {
+            uuid: 13,
+            name: "Charlie".into(),
+        },
+    ];
     v.volume_sources = vec![
         VolumeRow {
             uuid: 10,
@@ -901,7 +932,7 @@ fn dump_menu_json() {
             name: "Alice".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 125,
             speaking: true,
@@ -914,7 +945,7 @@ fn dump_menu_json() {
             name: "Bob".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 80,
             speaking: false,
@@ -927,7 +958,7 @@ fn dump_menu_json() {
             name: "JKearnsl".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 100,
             speaking: false,
@@ -940,7 +971,7 @@ fn dump_menu_json() {
             name: "Charlie".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 60,
             speaking: false,
@@ -983,7 +1014,7 @@ fn dump_menu_json() {
     };
     for (file, screen, mouse, size) in [
         ("main", MenuScreen::Main, [-1.0, -1.0], [480.0, 270.0]),
-        ("settings", MenuScreen::Settings, [0.0, 0.0], [480.0, 270.0]),
+        ("settings", MenuScreen::Settings, [0.0, 0.0], [480.0, 320.0]),
         (
             "settings_compact",
             MenuScreen::Settings,
@@ -997,6 +1028,7 @@ fn dump_menu_json() {
             [0.0, 0.0],
             [480.0, 270.0],
         ),
+        ("invite", MenuScreen::Invite, [0.0, 0.0], [480.0, 270.0]),
         ("volumes", MenuScreen::Volumes, [0.0, 0.0], [480.0, 270.0]),
     ] {
         let mut m = Menu::default();
@@ -1010,7 +1042,49 @@ fn dump_menu_json() {
             m.focus = None;
         }
         let draws = m.draw(&v, size, mouse, &measure);
-        let body: Vec<String> = draws.iter().map(json).collect();
+        let mut body: Vec<String> = draws.iter().map(&json).collect();
+        for mounted in &m.mounted {
+            match &mounted.kind {
+                native::MountedKind::Button => {
+                    let width = preview_text_width(&mounted.label);
+                    let at = [
+                        mounted.rect[0] + (mounted.rect[2] - width) / 2.0,
+                        mounted.rect[1] + (mounted.rect[3] - 8.0) / 2.0,
+                    ];
+                    body.push(json(&Draw::Label(
+                        mounted.label.clone(),
+                        at,
+                        0xFFFF_FFFF,
+                        true,
+                    )));
+                }
+                native::MountedKind::Field { field, secret, .. } => {
+                    let value = match field {
+                        Field::Name => &m.name,
+                        Field::Password => &m.password,
+                        Field::JoinPassword => &m.join_password,
+                        Field::Search => &m.volume_search,
+                        Field::InviteSearch => &m.invite_search,
+                    };
+                    let (label, colour) = if value.is_empty() {
+                        (mounted.label.clone(), FIELD_HINT)
+                    } else if *secret {
+                        ("*".repeat(value.chars().count()), FIELD_INK)
+                    } else {
+                        (value.clone(), FIELD_INK)
+                    };
+                    body.push(json(&Draw::Label(
+                        label,
+                        [
+                            mounted.rect[0],
+                            mounted.rect[1] + (mounted.rect[3] - 8.0) / 2.0,
+                        ],
+                        colour,
+                        false,
+                    )));
+                }
+            }
+        }
         std::fs::write(
             format!("{dir}/menu_{file}.json"),
             format!("[{}]", body.join(",")),

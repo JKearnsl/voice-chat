@@ -83,9 +83,8 @@ pub enum Action {
     /// Pointer on the level meter; the fraction along its handle track
     /// (0.0 = quiet, 1.0 = loud).
     ThresholdAt(f32),
-    /// Pick a device from the open list; `None` is the OS default.
+    /// Pick an input device from the open list; `None` is the OS default.
     PickDevice {
-        input: bool,
         name: Option<String>,
     },
     Join(u128),
@@ -116,7 +115,6 @@ pub enum Field {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComboKind {
     InputDevice,
-    OutputDevice,
     Activation,
     Spatial,
     GroupKind,
@@ -189,8 +187,8 @@ pub struct View {
     pub groups: Vec<GroupRow>,
     /// The hotkeys: what each does and the key bound to it, already named.
     pub hotkeys: Vec<(String, String)>,
-    /// Input and output device names for the settings screen.
-    pub devices: (Vec<String>, Vec<String>),
+    /// Input device names for the settings screen.
+    pub devices: Vec<String>,
     pub volume_sources: Vec<VolumeRow>,
     pub can_invite: bool,
     pub invite_players: Vec<InviteRow>,

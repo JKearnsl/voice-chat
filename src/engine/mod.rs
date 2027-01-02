@@ -39,7 +39,7 @@ pub use settings::{Protocol, Settings};
 use voice::compat_key;
 use voice::voice;
 pub use voice::{
-    ChatNotice, Tick, key, load, mic_queue, mixer, payload, reload, set_language, settings_buttons,
+    ChatNotice, Tick, key, load, mic_queue, payload, reload, set_language, settings_buttons,
     settings_click, take_store, tick, use_sound_card,
 };
 

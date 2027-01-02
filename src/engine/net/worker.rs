@@ -8,7 +8,7 @@ use crate::mix::{attenuation, spatial};
 use crate::opus::{Decoder, Encoder, FRAME};
 use crate::playback::{Placement, Playback, PlaybackFrame};
 use crate::proto::{In, Link, Out, Secret, Sound, SoundKind};
-use mod_api::{MAX_UDP_DATAGRAM, MAX_UDP_POLL, UdpDatagram, UdpSocketRef};
+use mod_api::{MAX_UDP_DATAGRAM, MAX_UDP_POLL, StreamSpec, UdpDatagram, UdpSocketRef};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -259,8 +259,6 @@ impl Channel {
     }
 }
 
-const MAX_CATEGORY_VOLUME: f32 = 4.0;
-
 fn source_volume(
     controls: &Controls,
     parents: &HashMap<String, Option<String>>,
@@ -268,26 +266,22 @@ fn source_volume(
     category: Option<&str>,
 ) -> f32 {
     if let Some(volume) = controls.player_volumes.get(&sender) {
-        return controls.volume * volume;
+        return volume.clamp(0.0, StreamSpec::MAX_VOLUME);
     }
     let id = category.unwrap_or("other");
-    let volume = controls.category_volumes.get(id).copied().unwrap_or(1.0);
     let parent = parents.get(id).and_then(Option::as_ref).and_then(|parent| {
         parents
             .get(parent)
             .is_some_and(Option::is_none)
             .then_some(parent)
     });
-    let effective = parent.map_or(volume, |parent| {
-        (volume
-            * controls
-                .category_volumes
-                .get(parent)
-                .copied()
-                .unwrap_or(1.0))
-        .min(MAX_CATEGORY_VOLUME)
-    });
-    controls.volume * effective
+    controls
+        .category_volumes
+        .get(id)
+        .or_else(|| parent.and_then(|parent| controls.category_volumes.get(parent)))
+        .copied()
+        .unwrap_or(controls.volume)
+        .clamp(0.0, StreamSpec::MAX_VOLUME)
 }
 
 fn spatial_gains(
@@ -469,7 +463,6 @@ fn play_with_buffer(
             s.channel,
             PlaybackFrame {
                 pcm,
-                gain,
                 volume: stream_volume,
                 placement,
                 prebuffer_ms: output_buffer as u32 * 20,
@@ -978,28 +971,32 @@ mod tests {
     }
 
     #[test]
-    fn category_volume_matches_svc_parent_rules() {
-        let mut controls = Controls::default();
-        controls.category_volumes.insert("music".into(), 0.5);
-        controls.category_volumes.insert("ambient".into(), 0.5);
+    fn specific_volume_overrides_default_and_inherits_from_parent() {
+        let mut controls = Controls {
+            volume: 0.5,
+            ..Controls::default()
+        };
+        controls.category_volumes.insert("music".into(), 0.75);
+        controls.category_volumes.insert("ambient".into(), 1.25);
         controls.category_volumes.insert("other".into(), 0.25);
-        controls.category_volumes.insert("loud".into(), 1.5);
-        controls.category_volumes.insert("child".into(), 2.0);
-        controls.category_volumes.insert("capped".into(), 2.0);
-        controls.category_volumes.insert("max".into(), 2.0);
+        controls.category_volumes.insert("loud".into(), 2.5);
+        controls.category_volumes.insert("max".into(), 1.75);
         let mut parents = HashMap::new();
-        parents.insert("music".into(), Some("ambient".into()));
+        parents.insert("music".into(), None);
         parents.insert("ambient".into(), None);
         parents.insert("loud".into(), Some("ambient".into()));
         parents.insert("child".into(), Some("music".into()));
         parents.insert("capped".into(), Some("max".into()));
         parents.insert("max".into(), None);
-        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.25);
-        assert_eq!(source_volume(&controls, &parents, 1, Some("loud")), 0.75);
-        assert_eq!(source_volume(&controls, &parents, 1, Some("child")), 2.0);
-        assert_eq!(source_volume(&controls, &parents, 1, Some("capped")), 4.0);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.75);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("loud")), 2.0);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("child")), 0.75);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("capped")), 1.75);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("unknown")), 0.5);
         assert_eq!(source_volume(&controls, &parents, 1, None), 0.25);
-        controls.player_volumes.insert(1, 0.8);
-        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 0.8);
+        controls.player_volumes.insert(1, 1.5);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 1.5);
+        controls.player_volumes.insert(1, 2.5);
+        assert_eq!(source_volume(&controls, &parents, 1, Some("music")), 2.0);
     }
 }
