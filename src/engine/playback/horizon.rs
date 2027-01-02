@@ -69,7 +69,7 @@ impl Channel {
             return;
         };
         stream.set_placement(sdk_placement(self.placement));
-        stream.set_volume(self.volume);
+        stream.set_volume(self.volume.clamp(0.0, StreamSpec::MAX_VOLUME));
         while !self.queued.is_empty() {
             let accepted = {
                 let (samples, _) = self.queued.as_slices();
@@ -222,7 +222,7 @@ fn now_elapsed(at: Instant) -> Duration {
 fn stream_spec(frame: &PlaybackFrame) -> StreamSpec {
     StreamSpec::new(SAMPLE_RATE, 1, SoundSource::Voice)
         .with_placement(sdk_placement(frame.placement))
-        .with_volume(frame.volume)
+        .with_volume(frame.volume.clamp(0.0, StreamSpec::MAX_VOLUME))
         .with_prebuffer_ms(frame.prebuffer_ms)
 }
 
@@ -338,7 +338,6 @@ mod tests {
     fn frame(volume: f32) -> PlaybackFrame {
         PlaybackFrame {
             pcm: vec![7; FRAME],
-            gain: [1.0, 1.0],
             volume,
             placement: Placement::Flat,
             prebuffer_ms: 60,
@@ -399,7 +398,7 @@ mod tests {
     }
 
     #[test]
-    fn the_thirty_third_source_uses_the_fallback() {
+    fn the_thirty_third_source_waits_for_a_free_stream() {
         let playback = HorizonPlayback::default();
         for channel in 0..MAX_STREAMS as u128 {
             assert!(playback.push(channel, &frame(1.0)));
@@ -424,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_stream_uses_the_fallback_instead_of_reopening_immediately() {
+    fn a_stopped_stream_waits_before_reopening() {
         let playback = HorizonPlayback::default();
         let (stream, _) = open(&playback, 1);
         *stream.stopped.lock().unwrap() = true;

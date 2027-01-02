@@ -1,5 +1,89 @@
 use super::widgets::*;
 use super::*;
+use mod_api::client::widgets::{ButtonSprites, TextFieldLayout, TextFieldView};
+use mod_api::prelude::{ClientInputClientHost, EffectsClientHost};
+use mod_api::text::{Text, TextFormError};
+use mod_api::{SoundPlay, SoundRef};
+use std::cell::{Cell, RefCell};
+
+#[derive(Default)]
+struct FakeHost {
+    now: Cell<u64>,
+    clipboard: RefCell<String>,
+    sounds: RefCell<Vec<SoundPlay>>,
+}
+
+impl mod_api::Host for FakeHost {}
+mod_api::impl_host_areas!(FakeHost);
+impl mod_api::ClientHost for FakeHost {}
+mod_api::impl_client_host_areas!(FakeHost, except(client_input, effects));
+
+impl ClientInputClientHost for FakeHost {
+    fn millis(&self) -> u64 {
+        self.now.get()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn clipboard_text(&self) -> Option<String> {
+        Some(self.clipboard.borrow().clone())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_clipboard_text(&self, text: &str) -> bool {
+        *self.clipboard.borrow_mut() = text.to_owned();
+        true
+    }
+}
+
+impl EffectsClientHost for FakeHost {
+    fn play_local_sound(&self, sound: &SoundPlay, _: u32) -> Option<SoundRef> {
+        self.sounds.borrow_mut().push(sound.clone());
+        None
+    }
+}
+
+#[derive(Default)]
+struct NativeRecorder {
+    buttons: Vec<(Text, bool)>,
+    fields: Vec<TextFieldView>,
+    focus_targets: Vec<([f32; 4], mod_api::FocusKind)>,
+    scroll_areas: Vec<([f32; 4], f32, f32)>,
+}
+
+impl mod_api::DrawContext for NativeRecorder {
+    fn widget_button_with_sprites(
+        &mut self,
+        _: [f32; 4],
+        label: &Text,
+        _: bool,
+        highlighted: bool,
+        _: Option<&ButtonSprites>,
+    ) -> Result<(), TextFormError> {
+        label.validate_depth()?;
+        self.buttons.push((label.clone(), highlighted));
+        Ok(())
+    }
+
+    fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
+        self.fields.push(field.clone());
+        let left = field.rect[0] + if field.bordered { 4.0 } else { 0.0 };
+        let shown = field.value.chars().count() - field.scroll;
+        TextFieldLayout::new(
+            field.scroll,
+            (0..=shown).map(|i| left + 6.0 * i as f32).collect(),
+        )
+    }
+
+    fn focus_target(&mut self, rect: [f32; 4], kind: mod_api::FocusKind) -> bool {
+        self.focus_targets.push((rect, kind));
+        true
+    }
+
+    fn scroll_area(&mut self, rect: [f32; 4], amount: f32, max: f32) -> bool {
+        self.scroll_areas.push((rect, amount, max));
+        true
+    }
+}
 
 fn view() -> View {
     View {
@@ -42,7 +126,7 @@ fn view() -> View {
             ("voice_chat.hk_volumes".into(), "F8".into()),
             ("voice_chat.hk_hud".into(), "F9".into()),
         ],
-        devices: (vec!["USB Mic".into()], vec!["HDMI Out".into()]),
+        devices: vec!["USB Mic".into()],
         volume_sources: vec![
             VolumeRow {
                 uuid: 10,
@@ -143,6 +227,7 @@ fn main_menu_and_sub_screens() {
         "Microphone",
         "Speakers",
         "Default",
+        "Same as Horizon",
         "Hotkeys",
         "Push to talk",
         "Caps Lock",
@@ -268,7 +353,7 @@ fn volume_search_filters_immediately() {
         m.char_typed(c);
     }
     let filtered = texts(&m.draw(&view(), [480.0, 270.0], [0.0, 0.0], &measure));
-    assert!(filtered.iter().any(|t| t == "ALEX_"));
+    assert_eq!(m.volume_search, "ALEX");
     assert!(filtered.iter().any(|t| t == "Alex"));
     assert!(!filtered.iter().any(|t| t == "Audio player · 000000ff"));
     assert_eq!(m.key("key.keyboard.enter", false), None);
@@ -314,6 +399,12 @@ fn settings_cards_fit_regular_and_compact_screens() {
                     && widget.rect[1] + widget.rect[3] <= panel_bottom - SUB_BORDER
             );
         }
+        let advanced = m
+            .mounted
+            .iter()
+            .find(|mounted| mounted.action == Action::Open(MenuScreen::Advanced))
+            .unwrap();
+        assert!(measure(&advanced.label) <= 42.0);
         let noise = m.hit_rect(&Action::ToggleNoise).unwrap();
         let method = m
             .hit_rect(&Action::OpenCombo(ComboKind::Activation))
@@ -504,7 +595,13 @@ fn speech_mode_shows_probability_without_a_draggable_threshold() {
     assert!(labels.iter().any(|text| text == "Speech probability"));
     assert!(labels.iter().any(|text| text == "75%"));
     assert!(labels.iter().any(|text| text == "Automatic"));
-    assert_eq!(labels.iter().filter(|text| *text == "Stop").count(), 2);
+    assert_eq!(
+        m.mounted
+            .iter()
+            .filter(|mounted| mounted.label == "Stop")
+            .count(),
+        2
+    );
     assert!(m.hit_rect(&Action::ThresholdAt(0.0)).is_none());
     assert!(
         draws
@@ -632,7 +729,6 @@ fn device_dropdown_lists_and_picks() {
     assert!(d.iter().any(|x| x == "USB Mic"), "{d:?}");
     // Picking a device closes the list and hands the choice to the session.
     let pick = Action::PickDevice {
-        input: true,
         name: Some("USB Mic".into()),
     };
     assert_eq!(m.hit(centre(&m, &pick)), Some(pick.clone()));
@@ -680,6 +776,8 @@ fn activation_method_opens_the_shared_combobox() {
     let labels = texts(&draws);
     assert!(labels.iter().any(|t| t == "Threshold"), "{labels:?}");
     assert!(labels.iter().any(|t| t == "Speech"), "{labels:?}");
+    assert!(labels.iter().any(|t| t == "Back"), "{labels:?}");
+    assert_eq!(labels.iter().filter(|text| *text == "Start").count(), 2);
     assert!(
         m.hit_rect(&Action::PickActivation(crate::Activation::Speech))
             .is_some()
@@ -748,21 +846,38 @@ fn localises_the_menu() {
     crate::i18n::set_language("en_us");
 }
 
-/// Writes each screen's draw list to JSON in the scratchpad for a visual
-/// preview (`DUMP_MENU=<dir> cargo test dump_menu_json`). Off by default.
+/// Writes screenshot draw lists as JSON when DUMP_MENU is set.
+fn preview_text_width(value: &str) -> f32 {
+    value
+        .chars()
+        .map(|char| match char {
+            ' ' => 4.0,
+            '!' | '\'' | ',' | '.' | ':' | ';' | 'i' | '|' => 2.0,
+            '"' | '(' | ')' | '*' | 'I' | '[' | ']' | 't' | '{' | '}' => 4.0,
+            '`' | 'l' => 3.0,
+            '<' | '>' | 'f' | 'k' => 5.0,
+            '@' | '~' => 7.0,
+            _ => 6.0,
+        })
+        .sum()
+}
+
 #[test]
 fn dump_menu_json() {
     let Ok(dir) = std::env::var("DUMP_MENU") else {
         return;
     };
     crate::i18n::set_language(&std::env::var("DUMP_LANG").unwrap_or_else(|_| "en_us".into()));
-    let measure = |t: &str| t.chars().count() as f32 * 6.0;
+    let measure = preview_text_width;
     let mut v = view();
     v.status = ("Connected (protocol 2.7)".into(), 0x55FF55);
+    v.can_invite = true;
     v.settings.mic_gain = 125;
     v.settings.input_device = Some("USB Microphone".into());
-    v.settings.output_device = Some("Headphones".into());
     v.hotkeys[2].1 = "Left Alt".into();
+    for (_, key) in &mut v.hotkeys[5..] {
+        *key = "not bound".into();
+    }
     v.groups = vec![
         GroupRow {
             id: 3,
@@ -798,6 +913,20 @@ fn dump_menu_json() {
             ours: false,
         },
     ];
+    v.invite_players = vec![
+        InviteRow {
+            uuid: 10,
+            name: "Alice".into(),
+        },
+        InviteRow {
+            uuid: 11,
+            name: "Bob".into(),
+        },
+        InviteRow {
+            uuid: 13,
+            name: "Charlie".into(),
+        },
+    ];
     v.volume_sources = vec![
         VolumeRow {
             uuid: 10,
@@ -805,7 +934,7 @@ fn dump_menu_json() {
             name: "Alice".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 125,
             speaking: true,
@@ -818,7 +947,7 @@ fn dump_menu_json() {
             name: "Bob".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 80,
             speaking: false,
@@ -831,7 +960,7 @@ fn dump_menu_json() {
             name: "JKearnsl".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 100,
             speaking: false,
@@ -844,7 +973,7 @@ fn dump_menu_json() {
             name: "Charlie".into(),
             description: None,
             icon: None,
-            head: false,
+            head: true,
             indented: false,
             volume: 60,
             speaking: false,
@@ -887,7 +1016,7 @@ fn dump_menu_json() {
     };
     for (file, screen, mouse, size) in [
         ("main", MenuScreen::Main, [-1.0, -1.0], [480.0, 270.0]),
-        ("settings", MenuScreen::Settings, [0.0, 0.0], [480.0, 270.0]),
+        ("settings", MenuScreen::Settings, [0.0, 0.0], [480.0, 320.0]),
         (
             "settings_compact",
             MenuScreen::Settings,
@@ -901,6 +1030,7 @@ fn dump_menu_json() {
             [0.0, 0.0],
             [480.0, 270.0],
         ),
+        ("invite", MenuScreen::Invite, [0.0, 0.0], [480.0, 270.0]),
         ("volumes", MenuScreen::Volumes, [0.0, 0.0], [480.0, 270.0]),
     ] {
         let mut m = Menu::default();
@@ -914,7 +1044,49 @@ fn dump_menu_json() {
             m.focus = None;
         }
         let draws = m.draw(&v, size, mouse, &measure);
-        let body: Vec<String> = draws.iter().map(json).collect();
+        let mut body: Vec<String> = draws.iter().map(&json).collect();
+        for mounted in &m.mounted {
+            match &mounted.kind {
+                native::MountedKind::Button => {
+                    let width = preview_text_width(&mounted.label);
+                    let at = [
+                        mounted.rect[0] + (mounted.rect[2] - width) / 2.0,
+                        mounted.rect[1] + (mounted.rect[3] - 8.0) / 2.0,
+                    ];
+                    body.push(json(&Draw::Label(
+                        mounted.label.clone(),
+                        at,
+                        0xFFFF_FFFF,
+                        true,
+                    )));
+                }
+                native::MountedKind::Field { field, secret, .. } => {
+                    let value = match field {
+                        Field::Name => &m.name,
+                        Field::Password => &m.password,
+                        Field::JoinPassword => &m.join_password,
+                        Field::Search => &m.volume_search,
+                        Field::InviteSearch => &m.invite_search,
+                    };
+                    let (label, colour) = if value.is_empty() {
+                        (mounted.label.clone(), FIELD_HINT)
+                    } else if *secret {
+                        ("*".repeat(value.chars().count()), FIELD_INK)
+                    } else {
+                        (value.clone(), FIELD_INK)
+                    };
+                    body.push(json(&Draw::Label(
+                        label,
+                        [
+                            mounted.rect[0],
+                            mounted.rect[1] + (mounted.rect[3] - 8.0) / 2.0,
+                        ],
+                        colour,
+                        false,
+                    )));
+                }
+            }
+        }
         std::fs::write(
             format!("{dir}/menu_{file}.json"),
             format!("[{}]", body.join(",")),
@@ -943,4 +1115,232 @@ fn typing_a_new_group_and_creating_it() {
     assert_eq!(m.key("key.keyboard.enter", false), Some(Action::Create));
     assert_eq!(m.key("key.keyboard.escape", false), None);
     assert_eq!(m.key("key.keyboard.escape", false), Some(Action::Close));
+}
+
+fn record_native(m: &mut Menu, host: &FakeHost, v: &View) -> NativeRecorder {
+    let measure = |text: &str| text.chars().count() as f32 * 6.0;
+    m.draw(v, [480.0, 270.0], [-1.0, -1.0], &measure);
+    m.sync_native(host);
+    let mut recorder = NativeRecorder::default();
+    m.draw_native(host, &mut recorder, [-1.0, -1.0]);
+    recorder
+}
+
+#[test]
+fn native_fields_edit_select_use_the_clipboard_and_mask_only_password_display() {
+    crate::i18n::set_language("en_us");
+    let host = FakeHost::default();
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = MenuScreen::Groups;
+    m.act(Action::ShowCreate);
+    record_native(&mut m, &host, &view());
+
+    for c in "Team".chars() {
+        assert!(m.native_char(&host, c).handled);
+    }
+    assert!(m.native_key(&host, "key.keyboard.left", 0).handled);
+    assert!(m.native_key(&host, "key.keyboard.left", 1).handled);
+    let selected = record_native(&mut m, &host, &view());
+    assert_eq!(selected.fields[0].value, "Team");
+    assert_eq!(
+        (selected.fields[0].cursor, selected.fields[0].highlight),
+        (2, 3)
+    );
+
+    assert!(m.native_key(&host, "key.keyboard.a", 2).handled);
+    assert!(m.native_key(&host, "key.keyboard.c", 2).handled);
+    assert_eq!(&*host.clipboard.borrow(), "Team");
+    assert!(m.native_key(&host, "key.keyboard.x", 2).handled);
+    assert_eq!(m.name, "");
+    assert!(m.native_key(&host, "key.keyboard.v", 2).handled);
+    assert_eq!(m.name, "Team");
+
+    assert!(m.native_key(&host, "key.keyboard.tab", 0).handled);
+    assert_eq!(m.focus, Some(Field::Password));
+    for c in "secret".chars() {
+        m.native_char(&host, c);
+    }
+    assert!(m.native_char(&host, ' ').handled);
+    assert_eq!(m.password, "secret");
+    let masked = record_native(&mut m, &host, &view());
+    assert_eq!(masked.fields[1].value, "******");
+    assert!(!masked.fields[1].bordered);
+
+    assert!(m.native_key(&host, "key.keyboard.a", 2).handled);
+    assert!(m.native_key(&host, "key.keyboard.c", 2).handled);
+    assert_eq!(&*host.clipboard.borrow(), "secret");
+    *host.clipboard.borrow_mut() = "p w".into();
+    assert!(m.native_key(&host, "key.keyboard.v", 2).handled);
+    assert_eq!(m.password, "pw");
+    let pasted = record_native(&mut m, &host, &view());
+    assert_eq!(pasted.fields[1].value, "**");
+    assert_eq!(
+        m.native_key(&host, "key.keyboard.enter", 0).action,
+        Some(Action::Create)
+    );
+
+    m.act(Action::CancelCreate);
+    let hidden = record_native(&mut m, &host, &view());
+    assert!(hidden.fields.is_empty());
+    assert!(!m.native_char(&host, 'x').handled);
+    assert_eq!(m.focus, None);
+}
+
+#[test]
+fn native_buttons_keep_focus_and_leave_click_sound_to_the_menu() {
+    crate::i18n::set_language("en_us");
+    let host = FakeHost::default();
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = MenuScreen::Settings;
+    record_native(&mut m, &host, &view());
+
+    assert!(m.native_key(&host, "key.keyboard.tab", 0).handled);
+    record_native(&mut m, &host, &view());
+    assert_eq!(
+        m.native_key(&host, "key.keyboard.enter", 0).action,
+        Some(Action::Open(MenuScreen::Advanced))
+    );
+    assert!(host.sounds.borrow().is_empty());
+
+    let advanced = m
+        .mounted
+        .iter()
+        .find(|mounted| mounted.action == Action::Open(MenuScreen::Advanced))
+        .unwrap()
+        .rect;
+    let click = m.native_mouse_pressed(
+        &host,
+        [
+            advanced[0] + advanced[2] / 2.0,
+            advanced[1] + advanced[3] / 2.0,
+        ],
+        0,
+        0,
+    );
+    assert_eq!(click.action, Some(Action::Open(MenuScreen::Advanced)));
+    assert!(host.sounds.borrow().is_empty());
+}
+
+#[test]
+fn controller_targets_cover_tabs_sliders_rows_and_scroll_offsets() {
+    crate::i18n::set_language("en_us");
+    let host = FakeHost::default();
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    let main = record_native(&mut m, &host, &view());
+    assert_eq!(
+        main.focus_targets
+            .iter()
+            .filter(|(_, kind)| matches!(kind, mod_api::FocusKind::Tab { .. }))
+            .count(),
+        3
+    );
+
+    m.screen = MenuScreen::Settings;
+    let settings = record_native(&mut m, &host, &view());
+    let threshold = (view().settings.threshold + 80) as f32 / 80.0;
+    assert!(settings.focus_targets.iter().any(|(_, kind)| matches!(
+        kind,
+        mod_api::FocusKind::Slider { value, .. } if (*value - threshold).abs() < f32::EPSILON
+    )));
+
+    m.screen = MenuScreen::Volumes;
+    let mut many = view();
+    for i in 2..14 {
+        many.volume_sources.push(VolumeRow {
+            uuid: i,
+            category: None,
+            name: format!("Source {i}"),
+            description: None,
+            icon: None,
+            head: false,
+            indented: false,
+            volume: 100,
+            speaking: false,
+            activity: 0,
+            distance: None,
+        });
+    }
+    m.scroll_by(-2);
+    let volumes = record_native(&mut m, &host, &many);
+    assert_eq!(
+        volumes
+            .focus_targets
+            .iter()
+            .filter(|(_, kind)| matches!(kind, mod_api::FocusKind::Slider { .. }))
+            .count(),
+        5
+    );
+    assert!(
+        volumes
+            .scroll_areas
+            .iter()
+            .any(|(_, amount, max)| { (*amount - 68.0).abs() < f32::EPSILON && *max > *amount })
+    );
+
+    m.screen = MenuScreen::Invite;
+    let mut invite = view();
+    invite.invite_players = vec![InviteRow {
+        uuid: 11,
+        name: "Alex".into(),
+    }];
+    let invites = record_native(&mut m, &host, &invite);
+    assert!(
+        invites
+            .focus_targets
+            .iter()
+            .any(|(_, kind)| { matches!(kind, mod_api::FocusKind::Row) })
+    );
+}
+
+#[test]
+fn native_search_and_join_fields_update_the_real_menu_values() {
+    crate::i18n::set_language("en_us");
+    let host = FakeHost::default();
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = MenuScreen::Volumes;
+    m.act(Action::Focus(Field::Search));
+    record_native(&mut m, &host, &view());
+    for c in "ALEX".chars() {
+        assert!(m.native_char(&host, c).handled);
+    }
+    assert_eq!(m.volume_search, "ALEX");
+    let filtered = record_native(&mut m, &host, &view());
+    assert_eq!(filtered.fields[0].value, "ALEX");
+
+    m.act(Action::Open(MenuScreen::Groups));
+    m.joining = Some(2);
+    m.focus = Some(Field::JoinPassword);
+    record_native(&mut m, &host, &view());
+    for c in "s e c".chars() {
+        m.native_char(&host, c);
+    }
+    assert_eq!(m.join_password, "sec");
+    let password = record_native(&mut m, &host, &view());
+    assert_eq!(password.fields[0].value, "***");
+    assert_eq!(m.join_password, "sec");
+    assert_eq!(
+        m.native_key(&host, "key.keyboard.enter", 0).action,
+        Some(Action::JoinWithPassword)
+    );
+}
+
+#[test]
+fn native_fields_keep_the_previous_unicode_character_limit() {
+    crate::i18n::set_language("en_us");
+    let host = FakeHost::default();
+    let mut m = Menu::default();
+    m.open(Some('v'));
+    m.screen = MenuScreen::Groups;
+    m.act(Action::ShowCreate);
+    record_native(&mut m, &host, &view());
+
+    for _ in 0..NAME_MAX {
+        assert!(m.native_char(&host, '😀').handled);
+    }
+    assert!(m.native_char(&host, '😀').handled);
+    assert_eq!(m.name.chars().count(), NAME_MAX);
 }

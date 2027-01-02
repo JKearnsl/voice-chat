@@ -1,4 +1,6 @@
-use super::{Action, Draw, VolumeKey, Widget};
+use super::native::{FocusTarget, Mounted, MountedKind, ScrollArea};
+use super::{Action, Draw, Field, MenuScreen, VolumeKey, Widget};
+use mod_api::FocusKind;
 
 // The designer's panels (their opaque content is the top-left WxH of each
 // 256x256 sheet). The main menu is nine-sliced up to 224x72 so the status
@@ -77,6 +79,11 @@ pub(super) fn ink(rgb: u32) -> u32 {
 pub(super) struct Out<'a> {
     pub(super) draws: Vec<Draw>,
     pub(super) widgets: Vec<Widget>,
+    pub(super) mounted: Vec<Mounted>,
+    pub(super) focus_targets: Vec<FocusTarget>,
+    pub(super) scroll_areas: Vec<ScrollArea>,
+    pub(super) mount_buttons: bool,
+    pub(super) focused: Option<Action>,
     pub(super) mouse: [f32; 2],
     pub(super) measure: &'a dyn Fn(&str) -> f32,
     /// A tooltip to draw on top, set when the pointer is over a widget.
@@ -92,6 +99,27 @@ pub(super) fn slider_fraction(rect: [f32; 4], at: [f32; 2]) -> f32 {
 }
 
 impl Out<'_> {
+    fn mount_button(&mut self, rect: [f32; 4], label: &str, action: Action) {
+        if self.mount_buttons {
+            self.mounted.push(Mounted {
+                rect,
+                action,
+                label: label.to_owned(),
+                kind: MountedKind::Button,
+            });
+        } else {
+            self.focus_target(rect, FocusKind::Row);
+        }
+    }
+
+    pub(super) fn focus_target(&mut self, rect: [f32; 4], kind: FocusKind) {
+        self.focus_targets.push(FocusTarget { rect, kind });
+    }
+
+    pub(super) fn scroll_area(&mut self, rect: [f32; 4], amount: f32, max: f32) {
+        self.scroll_areas.push(ScrollArea { rect, amount, max });
+    }
+
     pub(super) fn fill(&mut self, rect: [f32; 4], argb: u32) {
         self.draws.push(Draw::Fill(rect, argb));
     }
@@ -182,7 +210,7 @@ impl Out<'_> {
         tip: &str,
     ) {
         let rect = [x, y, 24.0, 24.0];
-        let hover = inside(rect, self.mouse);
+        let hover = inside(rect, self.mouse) || self.focused.as_ref() == Some(&action);
         self.fill(rect, BTN_OUT);
         self.fill(
             [x + 1.0, y + 1.0, 22.0, 22.0],
@@ -198,6 +226,13 @@ impl Out<'_> {
         if hover {
             self.tip = Some(tip.to_owned());
         }
+        let kind = match action {
+            Action::Open(MenuScreen::Volumes | MenuScreen::Settings | MenuScreen::Groups) => {
+                FocusKind::Tab { selected: false }
+            }
+            _ => FocusKind::Row,
+        };
+        self.focus_target(rect, kind);
         self.widgets.push(Widget { rect, action });
     }
     /// `text` cut to `max` pixels with an ellipsis.
@@ -232,7 +267,7 @@ impl Out<'_> {
         state: Option<bool>,
     ) {
         let [x, y, w, h] = rect;
-        let hover = inside(rect, self.mouse);
+        let hover = inside(rect, self.mouse) || self.focused.as_ref() == Some(&action);
         self.fill(rect, BTN_OUT);
         self.fill(
             [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
@@ -247,11 +282,14 @@ impl Out<'_> {
             );
         }
         let label = self.fit(label, w - 6.0);
-        let tw = self.width(&label);
-        self.text_sh(&label, [x + (w - tw) / 2.0, y + (h - 8.0) / 2.0], BTN_INK);
+        if !self.mount_buttons {
+            let tw = self.width(&label);
+            self.text_sh(&label, [x + (w - tw) / 2.0, y + (h - 8.0) / 2.0], BTN_INK);
+        }
+        self.mount_button(rect, &label, action.clone());
         self.widgets.push(Widget { rect, action });
     }
-    /// A text field showing `value` (dots for a password), focused or not.
+    /// A sunken text field; Horizon draws and edits its contents.
     pub(super) fn field(
         &mut self,
         rect: [f32; 4],
@@ -264,33 +302,28 @@ impl Out<'_> {
         let [x, y, w, h] = rect;
         self.fill(rect, if focus { FIELD_FOCUS } else { FIELD_OUT });
         self.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], FIELD_BG);
-        let shown = if secret {
-            "*".repeat(value.chars().count())
-        } else {
-            value.to_owned()
-        };
-        let is_hint = shown.is_empty() && !focus;
-        let (mut text, rgb) = if is_hint {
-            (hint.to_owned(), FIELD_HINT)
-        } else {
-            (shown, FIELD_INK)
-        };
-        if is_hint {
-            // A placeholder clips on the right; typed text scrolls from the left
-            // so the caret stays in view.
-            text = self.fit(&text, w - 6.0);
-        } else {
-            while !text.is_empty() && self.width(&text) > w - 10.0 {
-                text.remove(0);
-            }
+        if value.is_empty() && !focus {
+            let hint = self.fit(hint, w - 6.0);
+            self.text_sh(&hint, [x + 3.0, y + (h - 8.0) / 2.0], FIELD_HINT);
         }
-        let caret = if focus { "_" } else { "" };
-        self.text_sh(
-            &format!("{text}{caret}"),
-            [x + 3.0, y + (h - 8.0) / 2.0],
-            rgb,
-        );
-        self.widgets.push(Widget { rect, action });
+        let Action::Focus(field) = action else {
+            unreachable!("text fields use Focus actions")
+        };
+        let max = match field {
+            Field::Name => super::NAME_MAX,
+            Field::Search | Field::InviteSearch => super::SEARCH_MAX,
+            Field::Password | Field::JoinPassword => super::PASSWORD_MAX,
+        };
+        self.mounted.push(Mounted {
+            rect: [x + 3.0, y, w - 6.0, h],
+            action: Action::Focus(field),
+            label: hint.to_owned(),
+            kind: MountedKind::Field { field, max, secret },
+        });
+        self.widgets.push(Widget {
+            rect,
+            action: Action::Focus(field),
+        });
     }
     /// `label: [-] value [+]` across `w`, on the light panel.
     pub(super) fn stepper(
@@ -367,7 +400,7 @@ impl Out<'_> {
     /// A closed combobox face: bevelled button with the current value and a chevron.
     pub(super) fn combobox(&mut self, rect: [f32; 4], value: &str, action: Action) {
         let [x, y, w, h] = rect;
-        let hover = inside(rect, self.mouse);
+        let hover = inside(rect, self.mouse) || self.focused.as_ref() == Some(&action);
         self.fill(rect, BTN_OUT);
         self.fill(
             [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
@@ -378,7 +411,20 @@ impl Out<'_> {
         let label = self.fit(value, w - 16.0);
         self.text_sh(&label, [x + 3.0, y + (h - 8.0) / 2.0], BTN_INK);
         self.text_sh("\u{25BC}", [x + w - 10.0, y + (h - 8.0) / 2.0], BTN_INK);
+        self.focus_target(rect, FocusKind::Row);
         self.widgets.push(Widget { rect, action });
+    }
+
+    fn disabled_combobox(&mut self, rect: [f32; 4], value: &str) {
+        let [x, y, w, h] = rect;
+        self.fill(rect, BTN_OUT);
+        self.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], 0xFF6F_6F6F);
+        self.fill([x + 1.0, y + 1.0, w - 2.0, 1.0], BTN_FACE);
+        self.fill([x + 1.0, y + h - 2.0, w - 2.0, 1.0], BTN_BOT);
+        let ink = 0xFFC6_C6C6;
+        let label = self.fit(value, w - 16.0);
+        self.text_sh(&label, [x + 3.0, y + (h - 8.0) / 2.0], ink);
+        self.text_sh("\u{25BC}", [x + w - 10.0, y + (h - 8.0) / 2.0], ink);
     }
 
     /// `label  [current value ▾]` with the label fitted into its column.
@@ -399,6 +445,13 @@ impl Out<'_> {
     /// `label  [current device ▾]` – the face opens the device list below it.
     pub(super) fn device_picker(&mut self, rect: [f32; 4], label: &str, name: &str, open: Action) {
         self.combobox_row(rect, 88.0, label, name, open);
+    }
+
+    pub(super) fn disabled_device_picker(&mut self, rect: [f32; 4], label: &str, name: &str) {
+        let [x, y, w, h] = rect;
+        let label = self.fit(label, 84.0);
+        self.text(&label, [x, y + (h - 8.0) / 2.0], INK_FAINT);
+        self.disabled_combobox([x + 88.0, y, w - 88.0, h], name);
     }
 
     /// The open combobox list under its face. `current` and `pick` use the
@@ -438,11 +491,17 @@ impl Out<'_> {
             }
             let label = self.fit(label, row_w - 10.0);
             self.text_sh(&label, [x + 5.0, ry + 3.0], 0xFFFF_FFFF);
+            self.focus_target(row, FocusKind::Row);
             self.widgets.push(Widget {
                 rect: row,
                 action: pick(index),
             });
         }
+        self.scroll_area(
+            [x, y, w, h],
+            scroll as f32 * ROW,
+            entries.len().saturating_sub(visible) as f32 * ROW,
+        );
         if scroller {
             self.drop_arrow(x + w - 10.0, y + 1.0, "\u{25B2}", scroll_action(-1));
             self.drop_arrow(x + w - 10.0, y + h - 10.0, "\u{25BC}", scroll_action(1));
@@ -450,7 +509,7 @@ impl Out<'_> {
     }
     pub(super) fn toggle(&mut self, rect: [f32; 4], label: &str, value: &str, action: Action) {
         let [x, y, w, h] = rect;
-        let hover = inside(rect, self.mouse);
+        let hover = inside(rect, self.mouse) || self.focused.as_ref() == Some(&action);
         self.fill(rect, BTN_OUT);
         self.fill(
             [x + 1.0, y + 1.0, w - 2.0, h - 2.0],
@@ -465,6 +524,7 @@ impl Out<'_> {
             BTN_INK,
         );
         self.text_sh(value, [x + w - value_w - 4.0, y + 3.0], BTN_INK);
+        self.focus_target(rect, FocusKind::Row);
         self.widgets.push(Widget { rect, action });
     }
 
@@ -531,6 +591,13 @@ impl Out<'_> {
             );
         }
         if interactive {
+            self.focus_target(
+                rect,
+                FocusKind::Slider {
+                    value: threshold.unwrap_or(0.0),
+                    track: [x + 4.0, w - 8.0],
+                },
+            );
             self.widgets.push(Widget {
                 rect,
                 action: Action::ThresholdAt(0.0),
@@ -567,6 +634,13 @@ impl Out<'_> {
             VolumeKey::Source(uuid) => Action::PlayerVolume(uuid, value),
             VolumeKey::Category(id) => Action::CategoryVolume(id, value),
         };
+        self.focus_target(
+            rect,
+            FocusKind::Slider {
+                value: fraction,
+                track: [x + 4.0, w - 8.0],
+            },
+        );
         self.widgets.push(Widget { rect, action });
     }
 
@@ -580,6 +654,7 @@ impl Out<'_> {
             if hover { BTN_FACE_HOVER } else { BTN_FACE },
         );
         self.text_sh(glyph, [x + 2.0, y + 1.0], BTN_INK);
+        self.focus_target(rect, FocusKind::Row);
         self.widgets.push(Widget { rect, action });
     }
 }

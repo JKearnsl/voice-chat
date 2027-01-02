@@ -116,7 +116,7 @@ pub(super) static STRINGS: Strings = Strings {
     speakers: "扬声器",
     speech: "语音",
     speech_probability: "语音概率",
-    spk_error: "扬声器：{}",
+    horizon_default: "与 Horizon 相同",
     start: "开始",
     stop: "停止",
     status_on_screen: "屏幕状态",

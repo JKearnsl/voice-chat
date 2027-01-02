@@ -24,7 +24,6 @@ pub struct Settings {
     pub protocol: Protocol,
     pub hud: bool,
     pub input_device: Option<String>,
-    pub output_device: Option<String>,
     pub player_volumes: HashMap<u128, u32>,
     pub category_volumes: HashMap<String, u32>,
     pub output_buffer: u32,
@@ -47,7 +46,6 @@ impl Default for Settings {
             protocol: Protocol::Auto,
             hud: true,
             input_device: None,
-            output_device: None,
             player_volumes: HashMap::new(),
             category_volumes: HashMap::new(),
             output_buffer: 3,
@@ -224,13 +222,6 @@ const STORED_FIELDS: &[StoredField] = &[
             settings.input_device = (!value.is_empty()).then(|| value.to_owned());
         },
         |settings| settings.input_device.clone().unwrap_or_default(),
-    ),
-    StoredField::text(
-        "output_device",
-        |settings, value| {
-            settings.output_device = (!value.is_empty()).then(|| value.to_owned());
-        },
-        |settings| settings.output_device.clone().unwrap_or_default(),
     ),
     StoredField::text(
         "player_volumes",

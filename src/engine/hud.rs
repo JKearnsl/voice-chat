@@ -74,11 +74,6 @@ pub fn hud() -> Vec<Line> {
     {
         lines.push(line(fmt(strings().mic_error, &[e]), RED));
     }
-    if let Err(e) = &v.devices.lock().unwrap().output
-        && e != "not open"
-    {
-        lines.push(line(fmt(strings().spk_error, &[e]), RED));
-    }
     if v.settings.disabled {
         lines.push(iline(strings().voice_chat_off.to_owned(), RED, IC_DISABLED));
     } else if v.settings.muted {

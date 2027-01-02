@@ -1,14 +1,12 @@
-//! cpal sound card backend: input feeds the microphone queue, output pulls the mixer.
+//! CPAL microphone capture; playback belongs to Horizon audio streams.
 use super::{AudioBackend, AudioStream, Devices, MicQueue, install_backend};
-use crate::engine::mix::{Mixer, Resampler};
+use crate::engine::mix::Resampler;
 use crate::engine::opus::SAMPLE_RATE;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Once, mpsc};
 use std::time::{Duration, Instant};
-
-type DeviceChoice = (Option<String>, Option<String>);
 
 static BACKEND: CpalBackend = CpalBackend;
 static INSTALL: Once = Once::new();
@@ -21,17 +19,15 @@ struct CpalBackend;
 
 struct CpalAudio {
     stop: Arc<AtomicBool>,
-    restart: mpsc::Sender<DeviceChoice>,
+    restart: mpsc::Sender<Option<String>>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl CpalAudio {
     pub fn start(
-        mixer: Arc<Mutex<Mixer>>,
         mic: Arc<MicQueue>,
         devices: Arc<Mutex<Devices>>,
         input: Option<String>,
-        output: Option<String>,
     ) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
@@ -40,9 +36,8 @@ impl CpalAudio {
             .name("voice_chat-audio".into())
             .spawn(move || {
                 let host = cpal::default_host();
-                let mut choice = (input, output);
-                let (mut input, mut output, mut active) =
-                    open_streams(&host, &choice, &mixer, &mic);
+                let mut choice = input;
+                let (mut input, mut active) = open_stream(&host, &choice, &mic);
                 if !flag.load(Ordering::Relaxed) {
                     *devices.lock().unwrap() = active.clone();
                 }
@@ -60,9 +55,8 @@ impl CpalAudio {
                     let rescan = scan && devices_changed(&host, &choice, &active);
                     if restart || rescan {
                         drop(input);
-                        drop(output);
                         mic.clear();
-                        (input, output, active) = open_streams(&host, &choice, &mixer, &mic);
+                        (input, active) = open_stream(&host, &choice, &mic);
                         if !flag.load(Ordering::Relaxed) {
                             *devices.lock().unwrap() = active.clone();
                         }
@@ -72,7 +66,6 @@ impl CpalAudio {
                     }
                 }
                 drop(input);
-                drop(output);
                 mic.clear();
             })
             .map_err(|e| format!("starting audio thread: {e}"))?;
@@ -83,33 +76,30 @@ impl CpalAudio {
         })
     }
 
-    pub fn restart(&self, input: Option<String>, output: Option<String>) -> Result<(), String> {
+    pub fn restart(&self, input: Option<String>) -> Result<(), String> {
         self.restart
-            .send((input, output))
+            .send(input)
             .map_err(|_| "audio thread stopped".into())
     }
 }
 
 impl AudioStream for CpalAudio {
-    fn restart(&self, input: Option<String>, output: Option<String>) -> Result<(), String> {
-        self.restart(input, output)
+    fn restart(&self, input: Option<String>) -> Result<(), String> {
+        self.restart(input)
     }
 }
 
 impl AudioBackend for CpalBackend {
     fn start(
         &self,
-        mixer: Arc<Mutex<Mixer>>,
         mic: Arc<MicQueue>,
         devices: Arc<Mutex<Devices>>,
         input: Option<String>,
-        output: Option<String>,
     ) -> Result<Box<dyn AudioStream>, String> {
-        CpalAudio::start(mixer, mic, devices, input, output)
-            .map(|audio| Box::new(audio) as Box<dyn AudioStream>)
+        CpalAudio::start(mic, devices, input).map(|audio| Box::new(audio) as Box<dyn AudioStream>)
     }
 
-    fn list_devices(&self) -> (Vec<String>, Vec<String>) {
+    fn list_devices(&self) -> Vec<String> {
         scan_devices()
     }
 }
@@ -123,63 +113,35 @@ impl Drop for CpalAudio {
     }
 }
 
-fn open_streams(
+fn open_stream(
     host: &cpal::Host,
-    choice: &DeviceChoice,
-    mixer: &Arc<Mutex<Mixer>>,
+    choice: &Option<String>,
     mic: &Arc<MicQueue>,
-) -> (Option<Stream>, Option<Stream>, Devices) {
-    let (output, out_info) = match pick_device(host, &choice.1, false)
-        .ok_or_else(|| "no speakers".into())
-        .and_then(|d| open_output(&d, mixer.clone()))
-    {
-        Ok((stream, name)) => (Some(stream), Ok(name)),
-        Err(e) => (None, Err(e)),
-    };
-    let (input, in_info) = match pick_device(host, &choice.0, true)
+) -> (Option<Stream>, Devices) {
+    let (input, in_info) = match pick_device(host, choice)
         .ok_or_else(|| "no microphone".into())
         .and_then(|d| open_input(&d, mic.clone()))
     {
         Ok((stream, name)) => (Some(stream), Ok(name)),
         Err(e) => (None, Err(e)),
     };
-    (
-        input,
-        output,
-        Devices {
-            input: in_info,
-            output: out_info,
-        },
-    )
+    (input, Devices { input: in_info })
 }
 
-fn devices_changed(host: &cpal::Host, choice: &DeviceChoice, active: &Devices) -> bool {
-    if active.input.is_err() || active.output.is_err() {
+fn devices_changed(host: &cpal::Host, choice: &Option<String>, active: &Devices) -> bool {
+    if active.input.is_err() {
         return true;
     }
-    let changed = |requested: &Option<String>, input: bool, current: &Result<String, String>| {
-        let names = if input {
-            host.input_devices()
-                .ok()
-                .map(|devices| devices.filter_map(|d| d.name().ok()).collect::<Vec<_>>())
-        } else {
-            host.output_devices()
-                .ok()
-                .map(|devices| devices.filter_map(|d| d.name().ok()).collect::<Vec<_>>())
-        };
-        let Some(names) = names else { return false };
-        if let Some(requested) = requested {
-            return !names.contains(requested);
-        }
-        let default = if input {
-            host.default_input_device()
-        } else {
-            host.default_output_device()
-        }
-        .and_then(|d| d.name().ok());
-        current.as_ref().ok() != default.as_ref()
-    };
-    changed(&choice.0, true, &active.input) || changed(&choice.1, false, &active.output)
+    let names = host
+        .input_devices()
+        .ok()
+        .map(|devices| devices.filter_map(|d| d.name().ok()).collect::<Vec<_>>());
+    let Some(names) = names else { return false };
+    if let Some(requested) = choice {
+        return !names.contains(requested);
+    }
+    let default = host.default_input_device().and_then(|d| d.name().ok());
+    active.input.as_ref().ok() != default.as_ref()
 }
 
 /// The device's config at 48 kHz when it has one, else its own rate.
@@ -199,7 +161,6 @@ fn choose(
             && usable(c.sample_format())
     };
     let mut best: Vec<_> = configs.into_iter().filter(at_48k).collect();
-    // Fewer channels and float samples first.
     best.sort_by_key(|c| (c.channels(), c.sample_format() != SampleFormat::F32));
     best.into_iter()
         .next()
@@ -207,9 +168,7 @@ fn choose(
         .or(default.filter(|d| usable(d.sample_format())))
 }
 
-/// All input and output device names the OS reports, for the settings screen.
-/// Sorted and deduplicated, capped at 16 each; empty without a sound card.
-fn scan_devices() -> (Vec<String>, Vec<String>) {
+fn scan_devices() -> Vec<String> {
     let host = cpal::default_host();
     let mut inputs = Vec::new();
     if let Ok(devices) = host.input_devices() {
@@ -219,104 +178,23 @@ fn scan_devices() -> (Vec<String>, Vec<String>) {
             }
         }
     }
-    let mut outputs = Vec::new();
-    if let Ok(devices) = host.output_devices() {
-        for d in devices {
-            if let Ok(n) = d.name() {
-                outputs.push(n);
-            }
-        }
-    }
-    let tidy = |mut v: Vec<String>| {
-        v.sort();
-        v.dedup();
-        v.truncate(16);
-        v
-    };
-    (tidy(inputs), tidy(outputs))
+    inputs.sort();
+    inputs.dedup();
+    inputs.truncate(16);
+    inputs
 }
 
-/// The device with this exact name, or the OS default when it is not found.
-fn pick_device(host: &cpal::Host, want: &Option<String>, input: bool) -> Option<cpal::Device> {
+/// The requested input device, or the OS default when it is not found.
+fn pick_device(host: &cpal::Host, want: &Option<String>) -> Option<cpal::Device> {
     if let Some(name) = want {
-        let found = if input {
-            host.input_devices().ok().and_then(|mut devices| {
-                devices.find(|d| d.name().ok().as_deref() == Some(name.as_str()))
-            })
-        } else {
-            host.output_devices().ok().and_then(|mut devices| {
-                devices.find(|d| d.name().ok().as_deref() == Some(name.as_str()))
-            })
-        };
+        let found = host.input_devices().ok().and_then(|mut devices| {
+            devices.find(|d| d.name().ok().as_deref() == Some(name.as_str()))
+        });
         if found.is_some() {
             return found;
         }
     }
-    if input {
-        host.default_input_device()
-    } else {
-        host.default_output_device()
-    }
-}
-
-fn open_output(
-    device: &cpal::Device,
-    mixer: Arc<Mutex<Mixer>>,
-) -> Result<(Stream, String), String> {
-    let name = device.name().unwrap_or_else(|_| "speakers".into());
-    let configs = device
-        .supported_output_configs()
-        .map(|c| c.collect())
-        .unwrap_or_default();
-    let supported =
-        choose(configs, device.default_output_config().ok()).ok_or("no usable speaker format")?;
-    let config: StreamConfig = supported.config();
-    let stream = match supported.sample_format() {
-        SampleFormat::F32 => output::<f32>(device, &config, mixer, |v| v),
-        SampleFormat::I16 => output::<i16>(device, &config, mixer, |v| (v * 32767.0) as i16),
-        SampleFormat::I32 => {
-            output::<i32>(device, &config, mixer, |v| (v as f64 * 2147483647.0) as i32)
-        }
-        SampleFormat::U16 => {
-            output::<u16>(device, &config, mixer, |v| ((v + 1.0) * 32767.5) as u16)
-        }
-        _ => return Err("no usable speaker format".into()),
-    }?;
-    stream.play().map_err(|e| e.to_string())?;
-    Ok((stream, name))
-}
-
-fn output<T: SizedSample + Send + 'static>(
-    device: &cpal::Device,
-    config: &StreamConfig,
-    mixer: Arc<Mutex<Mixer>>,
-    convert: fn(f32) -> T,
-) -> Result<Stream, String> {
-    let channels = config.channels as usize;
-    let rate = config.sample_rate.0;
-    device
-        .build_output_stream(
-            config,
-            move |data: &mut [T], _| {
-                let mut m = mixer.lock().unwrap();
-                for frame in data.chunks_mut(channels) {
-                    let [l, r] = m.sample(rate);
-                    match frame.len() {
-                        1 => frame[0] = convert((l + r) * 0.5),
-                        _ => {
-                            frame[0] = convert(l);
-                            frame[1] = convert(r);
-                            for s in &mut frame[2..] {
-                                *s = convert(0.0);
-                            }
-                        }
-                    }
-                }
-            },
-            |e| eprintln!("voice_chat: speaker error: {e}"),
-            None,
-        )
-        .map_err(|e| e.to_string())
+    host.default_input_device()
 }
 
 fn open_input(device: &cpal::Device, mic: Arc<MicQueue>) -> Result<(Stream, String), String> {

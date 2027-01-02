@@ -34,6 +34,11 @@ impl Menu {
         out.fill([x + 1.0, y + 1.0, w - 2.0, list_h - 2.0], 0xF018_181C);
         let fits = (((list_h - 2.0) / VOLUME_ROW).floor().max(1.0)) as usize;
         let scroll = self.scroll.min(sources.len().saturating_sub(fits));
+        out.scroll_area(
+            [x, y, w, list_h],
+            scroll as f32 * VOLUME_ROW,
+            sources.len().saturating_sub(fits) as f32 * VOLUME_ROW,
+        );
         if sources.is_empty() {
             out.sprite(
                 IC_VOLUMES,

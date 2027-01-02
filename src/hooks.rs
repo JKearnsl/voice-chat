@@ -10,6 +10,10 @@ use mod_api::{
 #[derive(Default)]
 pub struct VoiceChat;
 
+fn ui_click_sound() -> mod_api::SoundPlay {
+    mod_api::SoundPlay::ui("minecraft:ui.button.click").with_volume(0.25)
+}
+
 #[mod_api::horizon_mod]
 impl Hooks for VoiceChat {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
@@ -101,7 +105,7 @@ impl Hooks for VoiceChat {
         }
         vc::menu_sync(host.mod_screen() == Some(vc::ID));
         if vc::take_ui_click() {
-            host.play_local_sound(&mod_api::SoundPlay::ui("minecraft:ui.button.click"), 0);
+            host.play_local_sound(&ui_click_sound(), 0);
         }
         let listener = local_listener(host);
         let address = server.address.unwrap_or_else(|| "local".to_owned());
@@ -194,7 +198,7 @@ impl Hooks for VoiceChat {
         let mouse = event.screen.mouse;
         let commands = {
             let measure = |text: &str| event.draw.text_width(text);
-            vc::menu_draw(size, mouse, &measure, hotkeys)
+            vc::menu_draw_native(host, size, mouse, &measure, hotkeys)
         };
         for command in commands {
             match command {
@@ -218,6 +222,7 @@ impl Hooks for VoiceChat {
                 }
             }
         }
+        vc::menu_draw_widgets(host, &mut *event.draw, mouse);
     }
 
     fn screen_mouse_button_pressed_pre(
@@ -228,10 +233,8 @@ impl Hooks for VoiceChat {
         if host.mod_screen() != Some(vc::ID) {
             return Flow::Continue;
         }
-        if event.button == 0 {
-            vc::menu_click(event.screen.mouse);
-            config::save(host);
-        }
+        vc::menu_click_native(host, event.screen.mouse, event.button, event.modifiers);
+        config::save(host);
         Flow::Cancel
     }
 
@@ -243,10 +246,8 @@ impl Hooks for VoiceChat {
         if host.mod_screen() != Some(vc::ID) {
             return Flow::Continue;
         }
-        if event.button == 0 {
-            vc::menu_release();
-            config::save(host);
-        }
+        vc::menu_release_native(event.button);
+        config::save(host);
         Flow::Cancel
     }
 
@@ -258,9 +259,7 @@ impl Hooks for VoiceChat {
         if host.mod_screen() != Some(vc::ID) {
             return Flow::Continue;
         }
-        if event.button == 0 {
-            vc::menu_drag(event.screen.mouse);
-        }
+        vc::menu_drag_native(host, event.screen.mouse, event.button);
         Flow::Cancel
     }
 
@@ -288,7 +287,7 @@ impl Hooks for VoiceChat {
             .mod_key(vc::ID, vc::KEY_MENU)
             .map(|(key, _)| key)
             .unwrap_or_else(|| vc::DEFAULT_MENU.to_owned());
-        vc::menu_key(event.key, event.modifiers & 1 != 0, &menu);
+        vc::menu_key_native(host, event.key, event.modifiers, &menu);
         config::save(host);
         Flow::Cancel
     }
@@ -301,7 +300,7 @@ impl Hooks for VoiceChat {
         if host.mod_screen() != Some(vc::ID) {
             return Flow::Continue;
         }
-        vc::menu_char(event.c);
+        vc::menu_char_native(host, event.c);
         Flow::Cancel
     }
 }
@@ -549,5 +548,15 @@ pub(crate) fn localize_server_chat(text: &mut mod_api::text::Text) {
     }) = &mut text.style.hover
     {
         localize_server_chat(name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn menu_clicks_use_the_vanilla_volume_and_ui_category() {
+        let sound = super::ui_click_sound();
+        assert_eq!(sound.volume, 0.25);
+        assert_eq!(sound.source, mod_api::SoundSource::Ui);
     }
 }

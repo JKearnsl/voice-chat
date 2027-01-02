@@ -8,10 +8,12 @@ use crate::{Activation, Settings, SpatialMode};
 
 mod groups;
 mod main;
+mod native;
 mod settings;
 mod volumes;
 mod widgets;
 
+use native::NativeWidgets;
 use widgets::{Out, draw_tooltip, inside, slider_fraction};
 
 #[cfg(test)]
@@ -81,9 +83,8 @@ pub enum Action {
     /// Pointer on the level meter; the fraction along its handle track
     /// (0.0 = quiet, 1.0 = loud).
     ThresholdAt(f32),
-    /// Pick a device from the open list; `None` is the OS default.
+    /// Pick an input device from the open list; `None` is the OS default.
     PickDevice {
-        input: bool,
         name: Option<String>,
     },
     Join(u128),
@@ -114,7 +115,6 @@ pub enum Field {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ComboKind {
     InputDevice,
-    OutputDevice,
     Activation,
     Spatial,
     GroupKind,
@@ -187,8 +187,8 @@ pub struct View {
     pub groups: Vec<GroupRow>,
     /// The hotkeys: what each does and the key bound to it, already named.
     pub hotkeys: Vec<(String, String)>,
-    /// Input and output device names for the settings screen.
-    pub devices: (Vec<String>, Vec<String>),
+    /// Input device names for the settings screen.
+    pub devices: Vec<String>,
     pub volume_sources: Vec<VolumeRow>,
     pub can_invite: bool,
     pub invite_players: Vec<InviteRow>,
@@ -227,6 +227,10 @@ pub struct Menu {
     /// The character of the key that opened the menu, typed with it.
     skip_char: Option<char>,
     widgets: Vec<Widget>,
+    mounted: Vec<native::Mounted>,
+    focus_targets: Vec<native::FocusTarget>,
+    scroll_areas: Vec<native::ScrollArea>,
+    native: NativeWidgets,
 }
 
 impl Menu {
@@ -251,6 +255,7 @@ impl Menu {
         self.volume_drag = None;
         self.skip_char = None;
         self.widgets.clear();
+        self.reset_native();
     }
 
     pub fn close(&mut self) {
@@ -346,10 +351,17 @@ impl Menu {
         }
     }
 
-    pub fn char_typed(&mut self, c: char) {
+    pub(super) fn skip_open_char(&mut self, c: char) -> bool {
         if let Some(skip) = self.skip_char.take()
             && skip.eq_ignore_ascii_case(&c)
         {
+            return true;
+        }
+        false
+    }
+
+    pub fn char_typed(&mut self, c: char) {
+        if self.skip_open_char(c) {
             return;
         }
         let Some(f) = self.focus else { return };
@@ -450,6 +462,11 @@ impl Menu {
         let mut out = Out {
             draws: Vec::new(),
             widgets: Vec::new(),
+            mounted: Vec::new(),
+            focus_targets: Vec::new(),
+            scroll_areas: Vec::new(),
+            mount_buttons: self.combo.is_none(),
+            focused: self.focused_native_action(),
             mouse,
             measure,
             tip: None,
@@ -467,6 +484,9 @@ impl Menu {
             draw_tooltip(&mut out, &tip, size);
         }
         self.widgets = out.widgets;
+        self.mounted = out.mounted;
+        self.focus_targets = out.focus_targets;
+        self.scroll_areas = out.scroll_areas;
         out.draws
     }
 
