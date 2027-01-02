@@ -234,7 +234,9 @@ impl Voice {
         if self.session.as_ref().is_some_and(|s| s.audio.is_none()) {
             self.restart_audio();
         }
-        if let Err(error) = self.devices.lock().unwrap().input.clone() {
+        let input_pending = self.session.as_ref().is_some_and(|s| s.audio.is_some())
+            && self.devices.lock().unwrap().input_pending();
+        if !input_pending && let Err(error) = self.devices.lock().unwrap().input.clone() {
             self.menu.say(fmt(strings().mic_error, &[&error]), true);
             return;
         }

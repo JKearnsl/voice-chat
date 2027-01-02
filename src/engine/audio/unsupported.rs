@@ -6,6 +6,12 @@ pub struct Devices {
     pub input: Result<String, String>,
 }
 
+impl Devices {
+    pub fn input_pending(&self) -> bool {
+        matches!(&self.input, Err(error) if error == "not open")
+    }
+}
+
 impl Default for Devices {
     fn default() -> Self {
         Self {

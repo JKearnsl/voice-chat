@@ -4,7 +4,7 @@ use crate::audio::{AudioBackend, AudioStream, Devices, install_backend};
 use crate::net::{IDLE_LEVEL_DB, Mode, Shared, Status};
 use crate::proto::{PlayerState, Secret};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,11 +29,13 @@ static SERIAL: Mutex<()> = Mutex::new(());
 struct AudioProbe {
     starts: AtomicUsize,
     live: AtomicUsize,
+    report_device: AtomicBool,
 }
 
 static AUDIO_PROBE: AudioProbe = AudioProbe {
     starts: AtomicUsize::new(0),
     live: AtomicUsize::new(0),
+    report_device: AtomicBool::new(true),
 };
 
 struct ProbeStream;
@@ -59,9 +61,11 @@ impl AudioBackend for AudioProbe {
     ) -> Result<Box<dyn AudioStream>, String> {
         self.starts.fetch_add(1, Ordering::Relaxed);
         self.live.fetch_add(1, Ordering::Relaxed);
-        *devices.lock().unwrap() = Devices {
-            input: Ok("test microphone".into()),
-        };
+        if self.report_device.load(Ordering::Relaxed) {
+            *devices.lock().unwrap() = Devices {
+                input: Ok("test microphone".into()),
+            };
+        }
         Ok(Box::new(ProbeStream))
     }
 
@@ -1080,6 +1084,42 @@ fn audio_tests_stop_on_navigation_close_and_device_changes() {
     tick(None, &|_: &str| None);
     take_store();
     use_sound_card(true);
+}
+
+#[test]
+fn microphone_test_starts_while_input_is_opening() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let none = |_: &str| None;
+    use_sound_card(false);
+    tick(None, &none);
+    install_backend(&AUDIO_PROBE);
+    AUDIO_PROBE.report_device.store(false, Ordering::Relaxed);
+    tick(Some(world("microphone-opening.example.net")), &none);
+    {
+        let mut v = voice();
+        v.settings.disabled = false;
+        v.apply_controls();
+        *v.devices.lock().unwrap() = Devices::default();
+        v.menu.open(None);
+        v.menu.screen = ui::MenuScreen::Settings;
+    }
+    use_sound_card(true);
+    voice().menu_action(ui::Action::ToggleMicTest);
+
+    assert!(voice().session.as_ref().unwrap().audio.is_some());
+    assert!(voice().devices.lock().unwrap().input.is_err());
+    assert!(voice().mic_test.is_some());
+
+    voice().stop_audio_tests();
+    *voice().devices.lock().unwrap() = Devices::default();
+    voice().menu_action(ui::Action::ToggleMicTest);
+    assert!(voice().mic_test.is_some());
+
+    voice().stop_audio_tests();
+    tick(None, &none);
+    AUDIO_PROBE.starts.store(0, Ordering::Relaxed);
+    AUDIO_PROBE.report_device.store(true, Ordering::Relaxed);
+    take_store();
 }
 
 #[test]
